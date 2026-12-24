@@ -149,6 +149,20 @@ describe('collision', () => {
   });
 });
 
+describe('launch', () => {
+  it('a rope shot from the ground lifts the hero into a swing', () => {
+    const w = new World();
+    w.add(-200, -5, -400, 200, 0, 200);
+    w.add(8, 0, -400, 60, 70, 200);
+    const p = new Player(w, v(0, FOOT, 0)), forward = { ...idle, move: { x: 0, y: 1 } };
+    run(p, 0.5, forward);
+    expect(p.state).toBe('ground');
+    run(p, 1.5, { ...forward, rope: true });
+    expect(p.state).toBe('swing');
+    expect(p.pos.y).toBeGreaterThan(4);
+  });
+});
+
 describe('findAnchor', () => {
   it('refuses to shoot into empty sky', () => {
     const w = new World();

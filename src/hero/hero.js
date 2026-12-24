@@ -41,7 +41,7 @@ function suit() {
   const v = normalize(cameraPosition.sub(positionWorld)), n = normalWorld, ndv = clamp(dot(n, v), 0, 1), r = v.negate().reflect(n);
   // Moonlit rim keeps the silhouette readable; the cords carry a faint glow of their own.
   const rim = pow(float(1).sub(ndv), 3.2).mul(n.y.mul(0.35).add(0.65)), shine = softSky(vec3(r.x, r.y.abs(), r.z));
-  material.emissiveNode = vec3(0.1, 0.16, 0.36).mul(rim).mul(0.5).add(shine.mul(mix(rim.mul(0.7).add(plate.max(helmet).mul(0.16)), rim.add(0.25), glass))).add(vec3(1, 0.23, 0.03).mul(cord.mul(0.1).add(seam.mul(0.55))));
+  material.emissiveNode = vec3(0.12, 0.2, 0.42).mul(rim).mul(1.05).add(shine.mul(mix(rim.mul(0.7).add(plate.max(helmet).mul(0.16)), rim.add(0.25), glass))).add(vec3(1, 0.23, 0.03).mul(cord.mul(0.1).add(seam.mul(0.55))));
   return material;
 }
 

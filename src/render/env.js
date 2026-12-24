@@ -89,7 +89,8 @@ export const inHaze = Fn(([color, p]) => mix(color, atmosphere(normalize(p.sub(c
 export const lampPool = Fn(([p]) => {
   const ax = abs(mod(p.x.add(50), 100).sub(50)).sub(7.6), z = mod(p.z.sub(70), 80), dz = min(min(abs(z.sub(13.6)), abs(z.sub(34))), abs(z.sub(54.4)));
   const dy = p.y.sub(10.5), d2 = ax.mul(ax).add(dz.mul(dz)).add(dy.mul(dy));
-  return vec3(LAMP).mul(float(1).div(d2.mul(0.045).add(1)).pow(2)).mul(2.1).mul(step(p.z, 2).add(step(690, p.z)));
+  // Direct pools plus what the street as a whole bounces up the facades.
+  return vec3(...LAMP.toArray()).mul(float(1).div(d2.mul(0.06).add(1)).pow(2).mul(8).add(exp(p.y.sub(4).div(-15)).mul(0.055))).mul(step(p.z, 2).add(step(690, p.z)));
 });
 
 /**
@@ -98,8 +99,8 @@ export const lampPool = Fn(([p]) => {
  */
 export const shade = Fn(([albedo, n, gloss, ao]) => {
   const v = normalize(positionWorld.sub(cameraPosition)), r = reflect(v, n);
-  const key = max(dot(n, planet), 0).mul(ao).mul(vec3(MOONLIGHT));
-  const fill = mix(vec3(0.007, 0.007, 0.011), vec3(0.014, 0.022, 0.05), n.y.mul(0.5).add(0.5)).mul(ao.mul(0.75).add(0.25));
+  const key = max(dot(n, planet), 0).mul(ao).mul(vec3(...MOONLIGHT.toArray()));
+  const fill = mix(vec3(0.013, 0.015, 0.026), vec3(0.018, 0.027, 0.058), n.y.mul(0.5).add(0.5)).mul(ao.mul(0.75).add(0.25));
   const fresnel = pow(float(1).sub(clamp(dot(v.negate(), n), 0, 1)), 5).mul(0.9).add(0.05);
   return albedo.mul(key.add(fill)).add(softSky(vec3(r.x, abs(r.y), r.z)).mul(fresnel).mul(gloss).mul(ao));
 });

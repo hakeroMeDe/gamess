@@ -62,8 +62,11 @@ class Beams {
 function steel(g, tone) {
   const material = new MeshBasicNodeMaterial(), light = ownLight(g);
   material.colorNode = Fn(() => {
-    const p = positionWorld, n = normalWorld, albedo = vec3(...tone);
-    return vec4(inHaze(shade(albedo, n, 0.25, float(0.8)).add(albedo.mul(light(p, n)).mul(1.6)), p), 1);
+    const p = positionWorld, n = normalWorld, q = p.yz.add(p.x).div(3);
+    // Old paint: blotches, rust runs and dirt on the upward faces.
+    const paint = texture(stone, q).r.mul(1.5).add(texture(stone, q.mul(3.7)).g.mul(1.2)).add(0.15), rust = smoothstep(0.35, 0.12, texture(stone, p.zy.mul(0.13).add(0.4)).r).mul(0.6);
+    const albedo = mix(vec3(...tone), vec3(0.16, 0.075, 0.04), rust).mul(paint).mul(smoothstep(1, 0.2, n.y).mul(0.5).add(0.5));
+    return vec4(inHaze(shade(albedo, n, 0.25, float(0.8)).add(albedo.mul(light(p, n)).mul(1.1)), p), 1);
   })();
   return material;
 }

@@ -13,7 +13,7 @@ export class RopeView {
     this.position = new BufferAttribute(new Float32Array(RINGS * SIDES * 3), 3).setUsage(DynamicDrawUsage);
     for (let i = 0; i < RINGS - 1; i++) for (let k = 0; k < SIDES; k++) { const a = i * SIDES + k, b = i * SIDES + ((k + 1) % SIDES); index.push(a, b, a + SIDES, b, b + SIDES, a + SIDES); }
     const material = new MeshBasicNodeMaterial();
-    material.colorNode = vec3(0.34, 0.3, 0.28).mul(sin(positionWorld.x.add(positionWorld.y).add(positionWorld.z).mul(60)).mul(0.35).add(0.65)).add(vec3(0.03, 0.05, 0.1));
+    material.colorNode = vec3(0.34, 0.3, 0.28).mul(sin(positionWorld.x.add(positionWorld.y).add(positionWorld.z).mul(140)).mul(0.12).add(0.75)).add(vec3(0.03, 0.05, 0.1));
     this.mesh = new Mesh(g.setIndex(index).setAttribute('position', this.position), material);
     this.mesh.frustumCulled = false;
   }

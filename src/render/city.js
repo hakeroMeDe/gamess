@@ -97,7 +97,7 @@ const facade = Fn(() => {
   const wall = mix(stone, clay, isBrick).mul(mix(float(1), masonry, 0.75)).mul(band).mul(side.mul(0.65).add(0.35));
   const canyon = smoothstep(-20, 70, p.y).mul(0.85).add(0.15);
   const reveal = smoothstep(0, 0.12, f.y.sub(aWin.y)).mul(0.4).add(0.6);
-  const solid = shade(wall, n, aWin.w.mul(0.12), canyon).add(wall.mul(lampPool(p)).mul(0.55));
+  const solid = shade(wall, n, aWin.w.mul(0.12), canyon).add(wall.mul(lampPool(p)).mul(0.7));
   const r = reflect(view, n.add(vec3(h2.sub(0.5), h3.sub(0.5), h1.sub(0.5)).mul(0.03)));
   const fres = pow(float(1).sub(clamp(dot(view, n).negate(), 0, 1)), 4).mul(0.85).add(0.1);
   const glass = softSky(vec3(r.x, abs(r.y), r.z)).mul(fres).mul(canyon).mul(aWin.w.mul(0.6).add(0.4)).mul(reveal).add(windowLight);
@@ -159,8 +159,8 @@ function tanks({ tanks: list }) {
 /** Autumn trees: a trunk with branches and a few hundred leaf clusters, swaying in the wind. */
 function trees({ trees: list }) {
   const rnd = random(5), leaves = [];
-  for (let i = 0; i < 230; i++) {
-    const r = Math.cbrt(rnd()) , a = rnd() * 6.283, h = rnd() * 2 - 1, k = Math.sqrt(1 - h * h) * r, s = 0.34 + rnd() * 0.4;
+  for (let i = 0; i < 520; i++) {
+    const r = Math.cbrt(rnd()) , a = rnd() * 6.283, h = rnd() * 2 - 1, k = Math.sqrt(1 - h * h) * r, s = 0.2 + rnd() * 0.24;
     leaves.push(new PlaneGeometry(s, s * 0.8).rotateX(rnd() * 6).rotateY(rnd() * 6).translate(Math.cos(a) * k * 2.1, 5.2 + h * r * 2.4, Math.sin(a) * k * 2.1));
   }
   const wood = [new CylinderGeometry(0.09, 0.17, 4.4, 7).translate(0, 2.2, 0)];
@@ -171,8 +171,8 @@ function trees({ trees: list }) {
   const g = positionGeometry, sway = sin(clock.mul(1.7).add(at.x).add(g.y)).mul(0.035).mul(max(g.y.sub(2), 0));
   material.positionNode = g.add(vec3(sway, 0, sway.mul(0.6))).mul(floor(at.w).div(100)).add(vec3(at.x, GROUND + CURB, at.z.mul(1)));
   material.colorNode = Fn(() => {
-    const p = positionWorld, k = hash(floor(varying(positionGeometry.x.add(positionGeometry.z)).mul(3)));
-    const albedo = mix(vec3(0.05, 0.035, 0.025), mix(vec3(0.62, 0.36, 0.05), vec3(0.3, 0.3, 0.06), hue.mul(0.8)).mul(k.mul(0.6).add(0.6)), leaf);
+    const p = positionWorld, k = hash(floor(varying(positionGeometry.x.add(positionGeometry.z)).mul(5)).add(floor(varying(positionGeometry.y).mul(4)).mul(17)));
+    const albedo = mix(vec3(0.05, 0.035, 0.025), mix(vec3(0.5, 0.25, 0.035), vec3(0.24, 0.22, 0.045), hue.mul(0.8)).mul(k.mul(0.9).add(0.2)), leaf);
     const inner = smoothstep(3, 7, varying(positionGeometry.y)).mul(0.6).add(0.4);
     return vec4(inHaze(shade(albedo, vec3(0, 1, 0), 0.0, inner).add(albedo.mul(lampPool(p).mul(0.9).add(vec3(0.05, 0.04, 0.025))).mul(inner)), p), 1);
   })();
@@ -201,7 +201,7 @@ function streets(layout) {
     const rough = mix(float(0.55), 0.04, puddle), wetN = normalize(vec3(bump.x.mul(rough), 1, bump.y.mul(rough))), r = reflect(view, wetN);
     const fres = pow(float(1).sub(clamp(dot(view.negate(), wetN), 0, 1)), 4).mul(0.8).add(0.04).mul(mix(float(0.5), 1.3, puddle)).mul(up);
     const pool = lampPool(p), wet = softSky(vec3(r.x, abs(r.y), r.z)).add(pool.mul(0.5)).mul(fres);
-    return vec4(inHaze(shade(albedo, n, 0, float(0.35)).add(albedo.mul(pool)).add(wet), p), 1);
+    return vec4(inHaze(shade(albedo, n, 0, float(0.2)).add(albedo.mul(pool)).add(wet), p), 1);
   })();
   return mesh(g, material);
 }

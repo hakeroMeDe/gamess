@@ -57,6 +57,7 @@ export class Player {
   impact = 0;
   #wallStamina = 1;
   #wallCooldown = 0;
+  #launch = 0;
   #held = { rope: false, jump: false };
 
   constructor(world, spawn) {
@@ -78,6 +79,7 @@ export class Player {
     this.diving = input.dive && this.state === 'air';
     this.stateTime += STEP;
     this.#wallCooldown -= STEP;
+    this.#launch -= STEP;
 
     if (shoot) this.#fire(input);
     if (!input.rope) this.#release();
@@ -122,7 +124,11 @@ export class Player {
     this.shot = null;
     if (!this.world.clear(target, this.pos)) return this.events.push({ type: 'miss' });
     this.rope = new Rope(target, this.pos);
-    if (this.state !== 'air') this.vel.y = Math.max(this.vel.y, 5);
+    if (this.state !== 'air') {
+      // Off the ground the legs push and the winch pulls until there is room to swing.
+      this.vel.y = Math.max(this.vel.y, 10);
+      this.#launch = 1.1;
+    }
     this.#set('swing');
     this.events.push({ type: 'attach', point: target });
   }
@@ -185,7 +191,7 @@ export class Player {
       if (this.assist) this.#align(tmp.copy(wish.lengthSq() ? wish : input.look).setY(0).normalize());
       const ground = this.#groundBelow(rope.pivot);
       const tooLong = rope.pivot.y - rope.free < ground + CLEARANCE && rope.free > MIN_ROPE;
-      this.reeling = input.reel || tooLong;
+      this.reeling = input.reel || tooLong || this.#launch > 0;
     } else {
       // Steering in free flight redirects momentum instead of adding speed out of nothing.
       const flat = Math.hypot(vel.x, vel.z);
@@ -308,7 +314,7 @@ export class Player {
     // A fast swing may graze a roof without breaking; otherwise touching down ends the swing.
     if (this.floor && !(this.rope && (vel.y > 1 || this.speed > RUN + 3))) {
       if (this.state !== 'ground') this.events.push({ type: 'land', impact });
-      this.#release();
+      if (this.rope) this.#release();
       this.#set('ground');
       return;
     }

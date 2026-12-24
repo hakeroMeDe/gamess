@@ -12,7 +12,7 @@ export class ChaseCamera {
   #focus = new Vector3();
   #vel = new Vector3();
   #accel = new Vector3();
-  #dist = 4.6;
+  #dist = 3.7;
   #roll = 0;
   #shake = 0;
   #time = 0;
@@ -33,7 +33,7 @@ export class ChaseCamera {
     this.#accel.lerp(v.subVectors(vel, this.#vel).divideScalar(Math.max(dt, 1e-3)).clampLength(0, 60), damp(5, dt));
     this.#vel.copy(vel);
     this.#focus.lerp(pos, damp(9, dt));
-    const lag = v.subVectors(this.#focus, pos).clampLength(0, 1.9);
+    const lag = v.subVectors(this.#focus, pos).clampLength(0, 1.5);
     this.#focus.copy(pos).add(lag);
 
     right.set(-this.look.z, 0, this.look.x).normalize();
@@ -43,8 +43,8 @@ export class ChaseCamera {
     this.#roll += (Math.max(-0.5, Math.min(0.5, bank)) - this.#roll) * damp(3.2, dt);
 
     const fast = Math.min(1, Math.max(0, (speed - 9) / 42));
-    this.#fov += (64 + 27 * fast - this.#fov) * damp(3, dt);
-    const want = 4.5 + 1.5 * fast;
+    this.#fov += (62 + 25 * fast - this.#fov) * damp(3, dt);
+    const want = 3.7 + 1.3 * fast;
     // Slightly below the shoulder line: the horizon sits high and the hero against the sky.
     const eye = v.copy(this.#focus).addScaledVector(right, 0.28).setY(this.#focus.y + 0.62);
     dir.copy(this.look).negate();

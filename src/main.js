@@ -48,7 +48,7 @@ async function start() {
   const moon = new DirectionalLight(0x6f8fe0, 1.5), hero = await Hero.load(), rope = new RopeView();
   moon.position.copy(PLANET);
   const beacons = layout.masts.filter((m) => m.light).map((m) => ({ p: [m.x, m.y + m.h + 0.5, m.z], color: m.beacon ? [0.75, 0.85, 1] : [1, 0.1, 0.05], size: m.beacon ? 1.6 : 0.5, streak: 0.2 }));
-  scene.add(dome, moon, new HemisphereLight(0x3a4f8c, 0x0b0a10, 0.55), hero.group, hero.sash.mesh, rope.mesh, buildCity(layout), ...layout.bridges.map(buildBridge), buildWater({ mirror: !low }), buildGlints([...layout.bridges.flatMap(bridgeLamps), ...beacons]));
+  scene.add(dome, moon, new HemisphereLight(0x46609f, 0x1a1512, 1), hero.group, hero.sash.mesh, rope.mesh, buildCity(layout), ...layout.bridges.map(buildBridge), buildWater({ mirror: !low }), buildGlints([...layout.bridges.flatMap(bridgeLamps), ...beacons]));
   const post = new Post(renderer, scene, camera, { blur: !low });
 
   const input = new Input(canvas), audio = new Audio(), chase = new ChaseCamera(camera, world);
@@ -84,8 +84,8 @@ async function start() {
     aim.style.transform = `translate(${(v.x * 0.5 + 0.5) * innerWidth}px, ${(0.5 - v.y * 0.5) * innerHeight}px)`;
   };
 
-  /** Advances the game by `dt` seconds and draws one frame. */
-  const frame = (dt) => {
+  /** Advances the game by `dt` seconds without drawing. */
+  const tick = (dt) => {
     const live = input.update(dt);
     acc = Math.min(acc + dt, 0.1);
     while (acc >= STEP - 1e-9) {
@@ -109,12 +109,12 @@ async function start() {
     dome.position.copy(camera.position);
     post.focus.value = chase.distance;
     post.shutter.value = Math.min(1, 0.011 / Math.max(dt, 1e-3));
-    post.render();
     audio.update(playing ? player.speed : 0);
     hint(dt);
     $('speed').textContent = Math.round(player.speed * 3.6);
     $('height').textContent = Math.max(0, Math.round(player.pos.y - 0.95));
   };
+  const frame = (dt) => { tick(dt); post.render(); };
 
   // Resolution follows the frame time: a few coarse steps, never more often than every 1.5 s.
   let slow = 0, settle = 0;
@@ -139,11 +139,11 @@ async function start() {
   if (matchMedia('(pointer: coarse)').matches) $('touch').hidden = false;
   menu.hidden = false;
 
-  globalThis.vant = { scene, post, get player() { return player; }, input, chase, camera, renderer, world, SPIRE, reset, spawn, play: go, async advance(dt) { frame(dt); await renderer.backend.device?.queue.onSubmittedWorkDone(); } };
+  globalThis.vant = { scene, post, get player() { return player; }, input, chase, camera, renderer, world, SPIRE, reset, spawn, tick, play: go, async advance(dt) { frame(dt); await renderer.backend.device?.queue.onSubmittedWorkDone(); } };
   if (capture) return;
 
   const samples = [];
-  let last = performance.now(), tick = 0;
+  let last = performance.now(), time = 0;
   renderer.setAnimationLoop((now) => {
     const dt = Math.min(0.1, Math.max(0.001, (now - last) / 1000));
     last = now;
@@ -151,15 +151,15 @@ async function start() {
     if (input.pad && !playing) go();
     frame(dt);
     if (!bench) return adapt(dt);
-    tick += dt;
-    if (tick > 3) samples.push(dt * 1000);
-    if (tick > 33 && samples.length) {
+    time += dt;
+    if (time > 3) samples.push(dt * 1000);
+    if (time > 33 && samples.length) {
       samples.sort((x, y) => x - y);
       const mean = samples.reduce((x, y) => x + y) / samples.length, p99 = samples[Math.floor(samples.length * 0.99)];
       $('bench').textContent = `${innerWidth * devicePixelRatio}×${innerHeight * devicePixelRatio}: ${(1000 / mean).toFixed(1)} FPS в среднем, 1% худших кадров — ${(1000 / p99).toFixed(1)} FPS`;
       $('bench').hidden = false;
       samples.length = 0;
-      tick = -1e9;
+      time = -1e9;
     }
   });
 }
@@ -167,6 +167,6 @@ async function start() {
 start().catch((e) => {
   console.error(e);
   $('play').textContent = 'Не запустилось';
-  $('error').textContent = `Нужен браузер с WebGPU или WebGL 2: свежий Chrome или Edge. ${e.message}`;
+  $('error').textContent = `Нужен браузер с WebGPU, например свежий Chrome или Edge. ${e.message}`;
   $('error').hidden = false;
 });
