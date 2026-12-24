@@ -7,7 +7,7 @@
 import { Color, SRGBColorSpace, TextureLoader, RepeatWrapping, Vector3 } from 'three/webgpu';
 import {
   Fn, abs, acos, atan, asin, cameraPosition, clamp, cos, dot, exp, float, fract, hash, length, max, min, mix, mod, normalize, positionWorld, pow, reflect,
-  sin, smoothstep, step, texture, uniform, vec2, vec3,
+  select, sin, smoothstep, step, texture, uniform, vec2, vec3,
 } from 'three/tsl';
 
 export const clock = uniform(0);
@@ -78,7 +78,8 @@ export const softSky = Fn(([dir]) => {
 /** Optical depth of the exponential height fog between the camera and the fragment. */
 export const haze = Fn(([p]) => {
   const H = 95, d = p.sub(cameraPosition), y0 = max(cameraPosition.y, 0).div(H), y1 = max(p.y, 0).div(H), dy = y1.sub(y0);
-  const slope = mix(exp(y0.negate()), exp(y0.negate()).sub(exp(y1.negate())).div(dy.add(1e-5)), step(1e-3, abs(dy)));
+  // (1 - exp(-dy)) / dy with its series near zero: the division blows up at the camera's own height.
+  const level = abs(dy).lessThan(1e-3), slope = exp(y0.negate()).mul(select(level, dy.mul(-0.5).add(1), exp(dy.negate()).oneMinus().div(select(level, 1, dy))));
   return float(1).sub(exp(length(d).mul(slope).mul(-0.00165).sub(length(d).mul(0.00022))));
 });
 
