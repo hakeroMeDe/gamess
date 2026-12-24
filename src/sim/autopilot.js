@@ -11,6 +11,8 @@ export class Autopilot {
   #held = 0;
   #stuck = 0;
   #i = 1;
+  #dive = 0;
+  #rest = 4;
 
   /** @param {Vector3[]} route horizontal waypoints visited in order, then repeated */
   constructor(route) { this.route = route; }
@@ -30,9 +32,11 @@ export class Autopilot {
     const goal = this.#pursue(pos);
     const yaw = Math.atan2(goal.x - pos.x, goal.z - pos.z), cur = Math.atan2(this.look.x, this.look.z);
     const turn = Math.atan2(Math.sin(yaw - cur), Math.cos(yaw - cur)), next = cur + Math.max(-1.6 * dt, Math.min(1.6 * dt, turn * 3 * dt));
-    this.look.set(Math.sin(next), -0.06, Math.cos(next)).normalize();
+    // The view leans into climbs and falls, as a player's would.
+    this.look.set(Math.sin(next), this.look.y + (Math.max(-0.62, Math.min(0.12, vel.y / 34 - 0.1)) - this.look.y) * Math.min(1, dt * 2.2), Math.cos(next)).normalize();
 
-    input.jump = false;
+    input.jump = input.dive = false;
+    this.#rest -= dt;
     this.#wait -= dt;
     const forward = vel.x * this.look.x + vel.z * this.look.z;
     if (player.state === 'swing') {
@@ -45,6 +49,13 @@ export class Autopilot {
       this.#held = 0;
       input.reel = false;
       if (player.state !== 'air') { input.rope = false; if (player.stateTime > (player.state === 'wall' ? 0.7 : 0.5)) input.jump = true; this.#wait = 0.35; }
+      // With enough air below, fold up and dive before the next shot.
+      else if (this.#dive > 0) {
+        this.#dive -= dt;
+        input.dive = true;
+        this.look.y = Math.max(-0.9, this.look.y - 1.5 * dt);
+        if (pos.y < 46 || this.#dive <= 0) { this.#dive = 0; this.#rest = 6; this.#wait = 0; }
+      } else if (this.#rest <= 0 && !input.rope && vel.y < 2 && pos.y > 78) this.#dive = 1.5;
       else if (this.#wait <= 0) {
         // Retry the shot every few ticks until something is in reach.
         if (!input.rope) input.rope = vel.y < 1;

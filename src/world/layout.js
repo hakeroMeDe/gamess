@@ -23,18 +23,18 @@ export const STYLE = { brick: 0, stone: 1, glass: 2, deco: 3, ribbon: 4, blank: 
 /** Elevated railway along the waterfront street. */
 export const RAIL = { z: ORIGIN_Z, y: 13, half: 4.6 };
 /** Sign atlas cells drawn by `signs.js`. */
-export const TILES = { mural: 4, wide: 4, tall: 8 };
+export const TILES = { mural: 4, wide: 4, tall: 8, giant: 2 };
 
 /** sRGB hex to a linear [r, g, b]. */
 const rgb = (hex) => [16, 8, 0].map((s) => { const c = ((hex >> s) & 255) / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; });
 const paints = (...list) => list.map(rgb);
 const PAINT = {
-  brick: paints(0xb23a2c, 0x96303a, 0xc2542f, 0x7f3346, 0xa84a3c, 0xc9402f),
-  stone: paints(0xf0d6b0, 0xe2bd98, 0xd8b4ae, 0xc4aec4, 0xf2cdb8, 0xb8a4c8),
+  brick: paints(0xb23a2c, 0x96303a, 0xb0502f, 0x6f2f4a, 0x9a4a3c, 0xb93a30, 0x8a5a4a),
+  stone: paints(0xe8c79a, 0xd6a478, 0xc98f78, 0xa8a4c8, 0xe0c0a0, 0x9a8cb4, 0xb9774f, 0x8c98c0),
   glass: paints(0x2f62b4, 0x3d4cae, 0x2a86a6, 0x5e55b8),
   panel: paints(0x3a2f74, 0x54306e, 0x27418a, 0x6e2f5c),
-  trim: paints(0xf7e2c0, 0xe8c8a4, 0xd9b0a8), copper: paints(0x58b8a4, 0x3f9c9c), dark: paints(0x2c2658, 0x3a2a54), gold: paints(0xf0b04a, 0xe89a50),
-  neon: paints(0x19e6ff, 0xff2fa0, 0xff5a3c, 0x8a5bff, 0xffc93c), crane: rgb(0xf5b51e), iron: rgb(0x4a3f78), wood: rgb(0x9a5236), roof: rgb(0x6a5a86),
+  trim: paints(0xf0d4ac, 0xdcb088, 0xc99a88), copper: paints(0x58b8a4, 0x3f9c9c), dark: paints(0x2c2658, 0x3a2a54), gold: paints(0xb0603c, 0xa8583c), slate: paints(0x3f4a94, 0x5a4a8c),
+  neon: paints(0x19e6ff, 0xff2fa0, 0xff5a3c, 0x8a5bff), crane: rgb(0xf5b51e), iron: rgb(0x4a3f78), wood: rgb(0x9a5236), roof: rgb(0x6a5a86),
 };
 
 /** Mulberry32: small seeded generator returning floats in [0, 1). */
@@ -90,7 +90,7 @@ export function buildLayout(seed = 20) {
   const trim = (x0, y0, z0, x1, y1, z1, color, glow = 0) => trims.push({ x0, y0, z0, x1, y1, z1, color, glow });
   /** A shape from `SHAPES` in city.js standing on (x, y, z) and filling w × h × d. */
   const solid = (shape, x, y, z, w, h, d, color, more) => solids.push({ shape, x, y, z, w, h, d, color, glow: 0, axis: 'y', ...more });
-  const mast = (x, y, z, h, r = 0.22) => { solid('pole', x, y, z, r * 2, h, r * 2, rgb(0xcfc4e8)); solid('ball', x, y + h, z, 0.9, 0.9, 0.9, rgb(0xff3a3a), { glow: 6 }); };
+  const mast = (x, y, z, h, r = 0.2) => { solid('pole', x, y, z, r * 3.4, h * 0.3, r * 3.4, PAINT.iron); solid('pole', x, y + h * 0.3, z, r * 1.6, h * 0.7, r * 1.6, PAINT.iron); solid('ball', x, y + h, z, 0.7, 0.7, 0.7, rgb(0xff3a3a), { glow: 6 }); };
 
   /** A ring around a box, standing out by `out`: parapets, cornices, belts. */
   const ring = (x0, z0, x1, z1, y0, y1, color, out = 0.3, t = 0.4, glow = 0) => {
@@ -149,14 +149,14 @@ export function buildLayout(seed = 20) {
       }
       if (rnd() < neon * 0.7) {
         const color = pick(PAINT.neon), a = Math.max(GROUND + 6, y0 + 0.6), b = y1 - 1;
-        for (const s of [-1, 1]) { const k = c + s * (w / 2 - 0.6); trim(...(axis === 'x' ? [Math.min(x, x + dir * 0.3), a, k - 0.14, Math.max(x, x + dir * 0.3), b, k + 0.14] : [k - 0.14, a, Math.min(z, z + dir * 0.3), k + 0.14, b, Math.max(z, z + dir * 0.3)]), color, 3.4); }
+        for (const s of [-1, 1]) { const k = c + s * (w / 2 - 0.6); trim(...(axis === 'x' ? [Math.min(x, x + dir * 0.3), a, k - 0.08, Math.max(x, x + dir * 0.3), b, k + 0.08] : [k - 0.08, a, Math.min(z, z + dir * 0.3), k + 0.08, b, Math.max(z, z + dir * 0.3)]), color, 3.4); }
       }
     }
   };
 
   /** Tower tops that make the skyline readable. */
   const crown = (x0, z0, x1, z1, y, look) => {
-    const x = (x0 + x1) / 2, z = (z0 + z1) / 2, w = x1 - x0, d = z1 - z0, s = Math.min(w, d), k = rnd(), metal = pick([PAINT.copper[0], PAINT.copper[1], PAINT.gold[0], PAINT.gold[1]]);
+    const x = (x0 + x1) / 2, z = (z0 + z1) / 2, w = x1 - x0, d = z1 - z0, s = Math.min(w, d), k = rnd(), metal = pick([...PAINT.copper, ...PAINT.copper, PAINT.gold[0], PAINT.slate[0], PAINT.slate[1]]);
     if (k < 0.34) { const h = s * range(0.7, 1.5); solid('pyramid', x, y, z, w * 0.94, h, d * 0.94, metal); mast(x, y + h - 1, z, range(8, 18)); }
     else if (k < 0.55) { mass(x - s * 0.4, y, z - s * 0.4, x + s * 0.4, y + 7, z + s * 0.4, { ...look, floor: 3.5 }, { round: true }); solid('dome', x, y + 7, z, s * 0.84, s * 0.46, s * 0.84, metal); mast(x, y + 6.6 + s * 0.46, z, range(5, 12)); }
     else if (k < 0.75) {
@@ -173,7 +173,7 @@ export function buildLayout(seed = 20) {
     if (shore) h = Math.min(h, range(20, 52));
     if (far) h = range(16, 58) + (rnd() < 0.15 ? 50 : 0);
     const kind = h < 52 ? pick(['brick', 'brick', 'brick', 'stone', 'panel', 'brick']) : h < 105 ? pick(['brick', 'stone', 'stone', 'deco', 'ribbon', 'glass', 'panel']) : pick(['stone', 'deco', 'deco', 'glass', 'glass', 'ribbon']);
-    const floor = { brick: 3.5, stone: 3.6, glass: 3.9, deco: 3.7, ribbon: 3.7, panel: 3.9 }[kind], bay = { brick: range(2.7, 3.4), stone: range(2.8, 3.6), glass: range(1.7, 2.3), deco: range(2.5, 3.1), ribbon: range(3.4, 4.6), panel: range(3.6, 4.8) }[kind];
+    const floor = { brick: 3.5, stone: 3.6, glass: 3.5, deco: 3.7, ribbon: 3.7, panel: 3.9 }[kind], bay = { brick: range(2.7, 3.4), stone: range(2.8, 3.6), glass: range(1.35, 1.8), deco: range(2.5, 3.1), ribbon: range(3.4, 4.6), panel: range(3.6, 4.8) }[kind];
     const wall = pick(PAINT[{ deco: 'stone', ribbon: 'stone' }[kind] ?? kind]), tint = range(0.82, 1.12);
     const look = { style: STYLE[kind], wall: wall.map((c) => c * tint), trim: kind === 'glass' || kind === 'panel' ? pick([...PAINT.trim, PAINT.stone[3], PAINT.dark[0]]) : pick(PAINT.trim), bay, floor, lit: Math.min(0.75, range(0.05, 0.22) + neon * 0.35) };
     const floors = Math.max(4, Math.round(h / floor)), top = y + floors * floor;
@@ -202,6 +202,7 @@ export function buildLayout(seed = 20) {
       mass(cx - r, base, cz - r, cx + r, top, cz + r, look, { round: true });
       solid('disc', cx, top, cz, r * 2 + 1.6, 1.4, r * 2 + 1.6, look.trim);
       mass(cx - r * 0.6, top + 1.4, cz - r * 0.6, cx + r * 0.6, top + 7, cz + r * 0.6, look, { round: true });
+      for (let i = 0; i < 9; i++) { const t = i * 0.698 + 0.2, s = range(1.4, 2.6); solid('box', cx + Math.cos(t) * r * 0.8, top + 1.4, cz + Math.sin(t) * r * 0.8, s, range(1, 2.2), s, pick([PAINT.trim[2], PAINT.roof, PAINT.stone[3]])); }
       solid('dome', cx, top + 7, cz, r * 1.25, r * 0.4, r * 1.25, pick(PAINT.copper));
       mast(cx, top + 6.5 + r * 0.4, cz, range(6, 16));
       return;
@@ -315,6 +316,23 @@ export function buildLayout(seed = 20) {
     if (Math.abs(x) < 20) continue;
     trees.push({ x: x + range(-3, 3), z: -4.5, s: range(0.9, 1.4), hue: rnd() });
     if (Math.round(x) % 2) lamps.push({ x, z: -1.6, dx: 0 });
+  }
+
+  // A few giant screens on towers that face the river, each on the best free wall near a chosen spot.
+  const taken = new Set();
+  for (const [i, [x, z]] of [[-70, -150], [130, -230], [-150, -330], [60, -480], [-60, -640], [240, -400], [-330, -420], [330, -700]].entries()) {
+    let best, score = 160;
+    for (const m of masses) {
+      const w = m.x1 - m.x0, h = m.y1 - m.y0, far = Math.hypot((m.x0 + m.x1) / 2 - x, m.z1 - z) - Math.min(w, 40) * 2;
+      if (m.round || m.style === STYLE.blank || taken.has(m) || w < 19 || h < w * 1.1 || far > score) continue;
+      const y = m.y1 - w * 0.95 - 3;
+      if (masses.some((o) => o !== m && o.z0 >= m.z1 - 1 && o.z0 < m.z1 + 34 && o.x0 < m.x1 - 2 && o.x1 > m.x0 + 2 && o.y1 > y + 4)) continue;
+      best = m; score = far;
+    }
+    if (!best) continue;
+    taken.add(best);
+    const w = (best.x1 - best.x0) * 0.9, c = (best.x0 + best.x1) / 2, y = best.y1 - w - 2.5;
+    signs.push({ x0: c - w / 2, x1: c + w / 2, z0: best.z1 + 0.5, z1: best.z1 + 1.1, y0: y, y1: y + w, axis: 'z', dir: 1, tile: ['giant', i % TILES.giant], color: PAINT.neon[i % 2] });
   }
 
   // The city goes on beyond the playable grid: plain towers, thinning out towards the horizon.

@@ -8,10 +8,10 @@ import {
   BoxGeometry, BufferAttribute, BufferGeometry, ConeGeometry, CylinderGeometry, DoubleSide, ExtrudeGeometry, Group, IcosahedronGeometry, MeshBasicNodeMaterial, PlaneGeometry, Shape, SphereGeometry,
 } from 'three/webgpu';
 import {
-  Fn, abs, attribute, clamp, cos, dot, float, floor, fract, fwidth, hash, max, min, mix, mod, normalGeometry, normalize, positionGeometry, positionWorld, select, sin, smoothstep, step, varying, vec2, vec3, vec4,
+  Fn, abs, atan, attribute, cos, dot, float, floor, fract, fwidth, hash, length, max, mix, mod, normalGeometry, normalize, positionGeometry, positionWorld, select, sin, smoothstep, step, varying, vec2, vec3, vec4,
 } from 'three/tsl';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { CITY, CURB, FAR, GROUND, ORIGIN_Z, PITCH, RAIL, SHORE, FAR_SHORE, random } from '../world/layout.js';
+import { CITY, CURB, GROUND, ORIGIN_Z, PITCH, RAIL, SHORE, FAR_SHORE, random } from '../world/layout.js';
 import { clock, inHaze, ink, lampPool, shade, sunlight } from './env.js';
 import { WINDOW, facade } from './facade.js';
 import { instanced, mesh, pack, unitBox } from './instancing.js';
@@ -59,15 +59,25 @@ function pieces({ solids, trims, rails }) {
   }
   for (let x = CITY.x0; x < CITY.x1; x += 20) for (const s of [-1, 1]) { box(x + 10, RAIL.y - 1.4, RAIL.z + s * 4.3, 20, 1.5, 0.4); box(x + 10, RAIL.y + 0.02, RAIL.z + s * 2.6, 20, 0.16, 0.16, [0.5, 0.42, 0.6]); box(x + 10, RAIL.y + 0.02, RAIL.z + s * 1.2, 20, 0.16, 0.16, [0.5, 0.42, 0.6]); }
   for (let x = CITY.x0; x < CITY.x1; x += 1.4) box(x, RAIL.y - 0.3, RAIL.z, 0.5, 0.3, 8.4, [0.2, 0.11, 0.2]);
-  const material = new MeshBasicNodeMaterial({ side: DoubleSide }), at = attribute('aAt', 'vec4'), dim = attribute('aDim', 'vec4'), lying = step(0.5, dim.w).mul(step(dim.w, 1.5)), flip = step(1.5, dim.w).mul(-2).add(1), g = positionGeometry.mul(vec3(flip, 1, flip)).mul(dim.xyz), nrm = normalGeometry.mul(vec3(flip, 1, flip)).div(dim.xyz);
-  material.positionNode = mix(g, vec3(g.y.sub(dim.y.mul(0.5)), g.x, g.z), lying).add(at.xyz);
+  const at = attribute('aAt', 'vec4'), dim = attribute('aDim', 'vec4'), lying = step(0.5, dim.w).mul(step(dim.w, 1.5)), flip = step(1.5, dim.w).mul(-2).add(1), g = positionGeometry.mul(vec3(flip, 1, flip)).mul(dim.xyz), nrm = normalGeometry.mul(vec3(flip, 1, flip)).div(dim.xyz);
+  const place = mix(g, vec3(g.y.sub(dim.y.mul(0.5)), g.x, g.z), lying).add(at.xyz), q = varying(positionGeometry), metres = varying(dim.xyz);
   const normal = varying(mix(nrm, vec3(nrm.y, nrm.x, nrm.z), lying)), tint = varying(attribute('aTint', 'vec3')), glow = varying(at.w);
-  material.colorNode = Fn(() => {
+  /** Seams, ribs and slates drawn on a roof of the given shape: a factor for its colour. */
+  const relief = (shape) => {
+    const line = (v, half) => { const w = fwidth(v).max(1e-4); return smoothstep(half.add(w), half, abs(fract(v).sub(0.5)).sub(0.5).abs()).mul(smoothstep(0.6, 0.2, w)); }, k = (v) => float(v);
+    const rise = q.y.mul(metres.y), row = (step, half) => line(rise.div(step), k(half));
+    if (shape === 'dome') { const ribs = line(atan(q.z, q.x).div(Math.PI * 2).mul(20), k(0.07)), hoops = line(q.y.mul(5), k(0.045)), lit = step(abs(q.y.sub(0.3)), 0.07).mul(step(abs(fract(atan(q.z, q.x).div(Math.PI * 2).mul(10)).sub(0.5)), 0.16)); return mix(vec3(1), vec3(0.38, 0.42, 0.62), max(ribs, hoops)).add(vec3(5, 2.6, 1.2).mul(lit)); }
+    if (shape === 'disc') { const r = length(q.xz).mul(metres.x), up = step(0.5, normal.y); return mix(vec3(1), vec3(0.5, 0.45, 0.68), max(line(atan(q.z, q.x).div(Math.PI * 2).mul(24), k(0.03)), line(r.div(2.6), k(0.04))).mul(up)); }
+    if (['pyramid', 'hip', 'prism', 'spire', 'wedge'].includes(shape)) { const along = select(abs(normal.x).greaterThan(abs(normal.z)), q.z.mul(metres.z), q.x.mul(metres.x)); return mix(vec3(1), vec3(0.45, 0.42, 0.66), max(line(along.div(1.5), k(0.06)), row(2.4, 0.045).mul(0.8))); }
+    return vec3(1);
+  };
+  const paint = (shape) => Fn(() => {
     const p = positionWorld, n = normalize(normal);
-    return vec4(inHaze(shade(tint, n, p, sunlight(p, n)).add(tint.mul(glow)), p), 1);
+    return vec4(inHaze(shade(tint.mul(relief(shape)), n, p, sunlight(p, n)).add(tint.mul(glow)), p), 1);
   })();
   return Object.entries(SHAPES).map(([shape, geometry]) => {
-    const own = list.filter((s) => s.shape === shape);
+    const own = list.filter((s) => s.shape === shape), material = new MeshBasicNodeMaterial({ side: DoubleSide });
+    Object.assign(material, { positionNode: place, colorNode: paint(shape) });
     return mesh(instanced(geometry, { aAt: [4, pack(own, (s) => [s.x, s.y, s.z, s.glow])], aDim: [4, pack(own, (s) => [s.w, s.h, s.d, s.axis === 'x' ? 1 : s.flip ? 2 : 0])], aTint: [3, pack(own, (s) => s.color)] }), material);
   });
 }
@@ -136,7 +146,7 @@ const BEAT = 7.5;
 function traffic(layout) {
   const rnd = random(11), cars = [], rows = 17, cols = 20;
   const slot = (k, i) => (k + [0.04, 0.32][i] + rnd() * 0.1) * BEAT;
-  for (let a = 1 - cols / 2; a < cols / 2; a++) if (a !== 0 && a !== 6) for (const dir of [-1, 1]) for (const lane of [2, 5.7]) for (let k = 0; k < rows; k++) for (let i = 0; i < 2; i++) if (rnd() < 0.72) cars.push([0, a * PITCH.x - dir * lane, slot(k, i), dir]);
+  for (let a = 1 - cols / 2; a < cols / 2; a++) if (a !== 6) for (const dir of [-1, 1]) for (const lane of [2, 5.7]) for (let k = 0; k < rows; k++) for (let i = 0; i < 2; i++) if (rnd() < 0.86) cars.push([0, a * PITCH.x - dir * lane, slot(k, i), dir]);
   for (let j = 0; j < rows; j++) for (const dir of [-1, 1]) for (let k = 0; k < cols; k++) if (rnd() < 0.7) cars.push([1, ORIGIN_Z - j * PITCH.z + dir * 2.7, slot(k + 0.5, 0), dir]);
   const bridgeCars = layout.bridges.flatMap((g, b) => [-1, 1].flatMap((dir) => [4.2, 7.6, 10.9].flatMap((lane) => Array.from({ length: 34 }, (_, k) => [2 + b, g.x - dir * lane, (k + rnd() * 0.6) * 2.35, dir]))));
   const list = [...cars, ...bridgeCars];
@@ -162,7 +172,9 @@ function traffic(layout) {
     const xStreet = mod(t.mul(PITCH.x / BEAT), cols * PITCH.x).sub(1000).mul(dir);
     const zBridge = mod(t.mul(16.6).mul(dir), span).add(2 * g0.mid - g0.end).add(along), d = abs(zBridge.sub(g0.mid));
     const deck = select(d.lessThan(345), float(41).sub(d.div(345).pow(2).mul(5)), max(float(36).sub(d.sub(345).mul((36 - GROUND) / 320)), GROUND + 0.02));
-    const avenue = vec3(car.y.add(across), local.y.add(GROUND), zAvenue.add(along)), street = vec3(xStreet.add(along), local.y.add(GROUND), car.y.sub(across)), bridge = vec3(car.y.add(across), local.y.add(deck), zBridge);
+    // The bridge ramp covers the start of the middle avenue; cars there wait underground.
+    const ramp = step(abs(car.y), 10).mul(step(2 * g0.mid - g0.end - 12, zAvenue));
+    const avenue = vec3(car.y.add(across), local.y.add(GROUND).sub(ramp.mul(40)), zAvenue.add(along)), street = vec3(xStreet.add(along), local.y.add(GROUND), car.y.sub(across)), bridge = vec3(car.y.add(across), local.y.add(deck), zBridge);
     return select(kind.lessThan(0.5), avenue, select(kind.lessThan(1.5), street, bridge));
   });
   const n = varying(select(kind.sub(1).abs().lessThan(0.5), vec3(normalGeometry.z, normalGeometry.y, normalGeometry.x.negate()), normalGeometry).mul(vec3(dir, 1, dir))), part = varying(attribute('part', 'float'));

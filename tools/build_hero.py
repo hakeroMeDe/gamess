@@ -2,11 +2,12 @@
 
     blender -b --python tools/build_hero.py -- <makehuman/data dir> <output dir>
 
-A lean body with slightly long legs, large hands and a large head wears clothes grown from its own surface:
-a cropped bomber jacket, gloves, sneakers, belts with cable reels, a scarf, goggles and locks of hair.
+An athletic body with a wide chest, long legs, large hands and a large head wears clothes grown from its own
+surface: a fitted top, gauntlets, boots, belts with cable reels, a scarf, goggles and locks of hair.
 Every garment is one glTF material; src/hero/look.js paints them by name. Fingers, toes and spine bones are
 merged into the compact rig that src/hero/rig.js drives. Vertex colour: red is sway, 0 at the root of a lock
-and 1 at its tip; green runs from 0 at mid-forearm to 1 past the wrist and places the jacket cuffs.
+and 1 at its tip; green runs from 0 at the elbow to 1 at the wrist; blue is relief, below 0.5 in the valleys
+between muscles and above it on their crests.
 """
 import json
 import math
@@ -24,12 +25,12 @@ data, out = (Path(p) for p in sys.argv[sys.argv.index("--") + 1:])
 HEIGHT = 1.8
 MORPHS = {
     "caucasian-male-young": 1,
-    "universal-male-young-averagemuscle-minweight": 0.55,
-    "universal-male-young-maxmuscle-minweight": 0.45,
-    "proportions/male-young-averagemuscle-minweight-idealproportions": 0.9,
+    "universal-male-young-averagemuscle-minweight": 0.1,
+    "universal-male-young-maxmuscle-minweight": 0.9,
+    "proportions/male-young-averagemuscle-minweight-idealproportions": 1,
 }
-MATERIALS = ["suit", "jacket", "trim", "skin", "glove", "shoe", "sole", "gear", "lens", "scarf", "hair"]
-SUIT, JACKET, TRIM, SKIN, GLOVE, SHOE, SOLE, GEAR, LENS, SCARF, HAIR = range(len(MATERIALS))
+MATERIALS = ["suit", "jacket", "skin", "glove", "shoe", "sole", "gear", "lens", "scarf", "hair"]
+SUIT, JACKET, SKIN, GLOVE, SHOE, SOLE, GEAR, LENS, SCARF, HAIR = range(len(MATERIALS))
 random.seed(7)
 
 # Merged rig: bone -> (parent, head joint, tail joint, source bones whose weights it absorbs).
@@ -92,6 +93,9 @@ for s in "LR":
     wrist, elbow = joint(f"wrist.{s}"), joint(f"lowerarm01.{s}")
     axis = (wrist - elbow) / np.linalg.norm(wrist - elbow)
     swell(wrist, 0.14, ease(-0.15, 0.25, (co - wrist) @ axis) * (np.linalg.norm(co - wrist, axis=1) < 3))
+# A wide chest over a narrow waist; the arms move out with the shoulders.
+waist, shoulder = joint("spine04"), joint("upperarm01.L")
+co[:, 0] += np.sign(co[:, 0]) * np.minimum(np.abs(co[:, 0]), shoulder[0]) * (0.1 * ease(waist[1] + 0.6, shoulder[1] - 0.3, co[:, 1]) * ease(joint("neck01")[1] + 0.7, joint("neck01")[1] - 0.2, co[:, 1]) - 0.05 * np.exp(-((co[:, 1] - waist[1]) / 0.8) ** 2) * (np.abs(co[:, 0]) < 2))
 co[:, 1] = np.where(co[:, 1] < crotch, crotch + (co[:, 1] - crotch) * 1.07, co[:, 1])
 
 base, scale = co[used][:, 1].min(), HEIGHT / np.ptp(co[used][:, 1])
@@ -142,8 +146,32 @@ tree.balance()
 BONE = [names[max(v.groups, key=lambda g: g.weight).group] for v in mesh.vertices]
 parts = []
 
+# Relief: how far the skin stands out from a smoothed copy of itself. It is exaggerated in the mesh and kept for the paint.
+skin = np.empty(len(mesh.vertices) * 3)
+mesh.vertices.foreach_get("co", skin)
+skin = skin.reshape(-1, 3)
+normals = np.array([v.normal for v in mesh.vertices])
+ends = np.array([e.vertices for e in mesh.edges])
+degree = np.bincount(ends.ravel(), minlength=len(skin))[:, None]
+smooth = skin.copy()
+for _ in range(22):
+    total = np.zeros_like(smooth)
+    np.add.at(total, ends[:, 0], smooth[ends[:, 1]])
+    np.add.at(total, ends[:, 1], smooth[ends[:, 0]])
+    smooth = (smooth + total / degree) / 2
+relief = ((skin - smooth) * normals).sum(1)
+limb = np.array([b.startswith(("chest", "spine", "hips", "clavicle", "upperArm", "foreArm", "thigh", "shin")) for b in BONE])
+for (x, y, z), v, d, n, on in zip(skin, mesh.vertices, relief, normals, limb):
+    if on:
+        v.co += Vector(n * float(np.clip(d, -0.006, 0.006)) * 1.3)
+# The fold of the armpit is no muscle.
+pits = [J(f"upperarm01.{s}") for s in "LR"]
+limb &= np.array([min((v.co - p - Vector((0, 0, -0.06))).length for p in pits) > 0.075 for v in mesh.vertices])
+RELIEF = np.where(limb, np.clip(0.5 + relief / 0.012, 0, 1), 0.5)
+mesh.update()
+
 HEAD, NECK, WAIST = J("head"), J("neck01"), J("spine04").z - 0.035
-HEM = WAIST + 0.075
+HEM = WAIST - 0.02
 ARMS = {s: [J(f"{b}.{s}") for b in ("upperarm01", "lowerarm01", "wrist")] for s in "LR"}
 LEGS = {s: [J(f"{b}.{s}") for b in ("upperleg01", "lowerleg01", "foot")] for s in "LR"}
 side = lambda p: "L" if p.x > 0 else "R"
@@ -158,6 +186,17 @@ def forearm(p):
     """Position along the forearm: 0 at the elbow, 1 at the wrist, 2 past any reach for other body parts."""
     s, e, w = ARMS[side(p)]
     return along(p, e, w) if abs(p.x) > 0.2 else -2
+
+
+def tint(data, relief=None):
+    """Vertex colour of a mesh that has none yet; the layout is in the module docstring."""
+    if "sway" not in data.color_attributes:
+        relief = np.full(len(data.vertices), 0.5) if relief is None else relief
+        data.color_attributes.new("sway", "FLOAT_COLOR", "POINT").data.foreach_set("color", [c for v, r in zip(data.vertices, relief) for c in (0, float(np.clip(forearm(v.co), 0, 1)), r, 1)])
+    data.color_attributes.active_color = data.color_attributes["sway"]
+
+
+tint(mesh, RELIEF)
 
 
 def finish(ob, material, modifiers=()):
@@ -176,7 +215,8 @@ def finish(ob, material, modifiers=()):
 
 
 def garment(name, inside, puff, material, smoothing=0, thickness=0.006):
-    """Cloth grown from the skin where `inside(centre, normal, bone)`; `puff(point)` is its distance from the body."""
+    """Cloth grown from the skin where `inside(centre, normal, bone)`; `puff(point)` is its distance from the body.
+    Thick cloth gets a lining, thin cloth is a single layer whose edges tuck under other garments."""
     ob = body.copy()
     ob.data, ob.name = body.data.copy(), name
     bpy.context.collection.objects.link(ob)
@@ -198,7 +238,7 @@ def garment(name, inside, puff, material, smoothing=0, thickness=0.006):
         f.material_index = material
     bm.to_mesh(ob.data)
     bm.free()
-    return finish(ob, None, [("SOLIDIFY", dict(thickness=thickness, offset=1, use_rim=True))])
+    return finish(ob, None, [("SOLIDIFY", dict(thickness=thickness, offset=1, use_rim=True))] if thickness else [])
 
 
 def solid(name, build, material, modifiers=(), bone=None):
@@ -234,37 +274,24 @@ def hull(*clouds):
 
 inflate = lambda by, voxel, smoothing: [("REMESH", dict(mode="VOXEL", voxel_size=voxel)), ("SMOOTH", dict(factor=0.6, iterations=smoothing)), ("DISPLACE", dict(strength=by, mid_level=0))]
 
-# --- jacket ---------------------------------------------------------------------------------------
+# --- top and gauntlets --------------------------------------------------------------------------------
 TORSO = {"hips", "spine", "chest", "neck", "clavicleL", "clavicleR"}
-CUFF = 0.8
+CUFF = 0.45
 
 
 def wears(p, bone, grow=0.0):
     if bone.startswith(("upperArm", "clavicle")):
         return p.z < NECK.z + 0.03
     if bone.startswith("foreArm"):
-        return forearm(p) < CUFF + 0.09 - grow
-    return bone in TORSO and HEM - 0.035 + grow < p.z < NECK.z + 0.045 + 0.35 * p.y - grow
+        return forearm(p) < CUFF + 0.12 - grow
+    return bone in TORSO and HEM - 0.03 + grow < p.z < NECK.z + 0.045 + 0.35 * p.y - grow
 
 
-def bagginess(p):
-    """Loose bomber cut: gathers above the cuffs and the hem, folds at the elbow and the waist."""
-    t = forearm(p)
-    n = noise.noise(p * 9)
-    if t > -1.6:
-        fold = math.sin(t * 34 + n * 5) * (math.exp(-((t - 0.02) / 0.22) ** 2) * 0.007 + math.exp(-((t - 0.68) / 0.16) ** 2) * 0.006)
-        cuff = float(ease(CUFF + 0.01, CUFF - 0.04, t))
-        return 0.007 + cuff * (0.012 + 0.017 * math.exp(-((t - 0.62) / 0.24) ** 2) + fold)
-    up = (p.z - HEM) / 0.4
-    hem = float(ease(-0.005, 0.018, p.z - HEM))
-    fold = math.sin((p.z * 60 + abs(p.x) * 26) + n * 7) * 0.006 * math.exp(-(up / 0.35) ** 2)
-    return 0.009 + hem * (0.011 + 0.021 * math.exp(-((up - 0.13) / 0.24) ** 2) + fold)
-
-
-garment("jacket", lambda p, n, b: wears(p, b), bagginess, JACKET, 26, 0.007)
+garment("jacket", lambda p, n, b: wears(p, b), lambda p: 0.004, JACKET, 1, 0)
+garment("gauntlets", lambda p, n, b: b.startswith(("foreArm", "hand")) and CUFF < forearm(p) < 1.02, lambda p: 0.006 + 0.012 * float(ease(CUFF + 0.2, CUFF, forearm(p))), GEAR, 4, 0.004)
 
 # --- gloves, belts, pads --------------------------------------------------------------------------
-garment("gloves", lambda p, n, b: b.startswith(("hand", "fingers", "tips", "thumb")) and forearm(p) > 0.98, lambda p: 0.0025, GLOVE, 2, 0.001)
+garment("gloves", lambda p, n, b: b.startswith(("hand", "fingers", "tips", "thumb")) and forearm(p) > 0.98, lambda p: 0.0025, GLOVE, 2, 0)
 
 
 def band(name, centre, axis, half, lift, thick, material, bone=None, front=None):
@@ -290,15 +317,14 @@ def band(name, centre, axis, half, lift, thick, material, bone=None, front=None)
 
 
 pelvis = Vector((0, J("root").y, WAIST - 0.022))
-band("belt", pelvis, Vector((0, -0.06, 1)), 0.021, 0.002, 0.009, GEAR)
+band("belt", pelvis, Vector((0, -0.06, 1)), 0.021, 0.007, 0.009, GEAR)
 for s in "LR":
     hip, knee, ankle = LEGS[s]
     elbow, wrist = ARMS[s][1:]
-    band(f"cuff{s}", elbow.lerp(wrist, 0.99), wrist - elbow, 0.017, 0.004, 0.007, GEAR, f"hand{s}")
-    band(f"strap{s}", hip.lerp(knee, 0.4), knee - hip, 0.017, 0.001, 0.007, GEAR)
-    band(f"anklet{s}", knee.lerp(ankle, 0.66), ankle - knee, 0.014, 0.001, 0.005, TRIM)
+    band(f"cuff{s}", elbow.lerp(wrist, 0.97), wrist - elbow, 0.014, 0.007, 0.007, GEAR, f"hand{s}")
+    band(f"strap{s}", hip.lerp(knee, 0.4), knee - hip, 0.014, 0.001, 0.006, GEAR)
     cap = [v.co.copy() for v in mesh.vertices if side(v.co) == s and -0.1 < along(v.co, knee, ankle) < 0.14 and v.co.y < knee.y - 0.012]
-    solid(f"knee{s}", hull(cap), GEAR, inflate(0.007, 0.006, 6))
+    solid(f"knee{s}", hull(cap), GEAR, inflate(0.005, 0.005, 5))
     m = 1 if s == "L" else -1
     axle = Matrix.Translation((m * 0.182, 0.02, WAIST - 0.06)) @ Matrix.Rotation(math.pi / 2, 4, "Y")
 
@@ -311,13 +337,17 @@ for s in "LR":
     reel.i = 0
     solid(f"reel{s}", reel, GEAR, [("BEVEL", dict(width=0.004, segments=2, limit_method="ANGLE"))], "hips")
 
-    # --- sneakers: a padded upper and a thick sole that flares at the heel
-    foot = [v.co.copy() for v in mesh.vertices if v.co.x * m > 0 and v.co.z < ankle.z + 0.045 - 0.5 * max(0, ankle.y - 0.05 - v.co.y)]
-    solid(f"shoe{s}", hull([c for c in foot if c.y > ankle.y - 0.085], [c for c in foot if c.y < ankle.y - 0.03]), SHOE, inflate(0.014, 0.006, 8))
-    low = [c for c in foot if c.z < 0.05]
+    # --- boots: a tight shaft, a slim upper with a pinched arch and a sole with a heel
+    foot = [v.co.copy() for v in mesh.vertices if v.co.x * m > 0 and v.co.z < ankle.z + 0.03 - 0.5 * max(0, ankle.y - 0.05 - v.co.y)]
+    ball = min(c.y for c in foot) + 0.075
+    solid(f"shoe{s}", hull([c for c in foot if c.y > ankle.y - 0.07], [c for c in foot if ball - 0.02 < c.y < ankle.y - 0.02], [c for c in foot if c.y < ball + 0.02]), SHOE, inflate(0.006, 0.005, 5))
+    low = [c for c in foot if c.z < 0.045]
     mid = Vector((sum(c.x for c in low) / len(low), sum(c.y for c in low) / len(low), 0))
-    ring = lambda k, z: [Vector((mid.x + (c.x - mid.x) * k, mid.y + (c.y - mid.y) * (k - 0.05), z + max(0, mid.y - 0.09 - c.y) * 0.16)) for c in low]
-    solid(f"sole{s}", hull(ring(1.24, -0.018) + ring(1.33, 0.006) + ring(1.25, 0.034)), SOLE, inflate(0.002, 0.005, 3))
+    ring = lambda cs, k, z: [Vector((mid.x + (c.x - mid.x) * k, mid.y + (c.y - mid.y) * (k - 0.04), z + max(0, ball - c.y) * 0.2)) for c in cs]
+    heel, toe = [c for c in low if c.y > ankle.y - 0.045], [c for c in low if c.y < ball + 0.05]
+    solid(f"sole{s}", hull(*(ring(cs, 1.06, -0.02) + ring(cs, 1.16, 0.0) + ring(cs, 1.12, 0.022) for cs in (heel, toe)), ring(low, 1.06, 0.0) + ring(low, 1.1, 0.022)), SOLE, inflate(0.002, 0.004, 2))
+SHAFT = 0.31
+garment("shafts", lambda p, n, b: b.startswith(("shin", "foot")) and 0.07 < p.z < SHAFT - 0.35 * (p.y - LEGS["L"][2].y), lambda p: 0.006 + 0.006 * float(ease(SHAFT - 0.06, SHAFT, p.z)), SHOE, 5, 0.004)
 
 # --- head -----------------------------------------------------------------------------------------
 eyes = (J("eye.L") + J("eye.R")) / 2
@@ -401,17 +431,14 @@ solid("hair", hair, HAIR, (), "head")
 # --- skin and suit: drop what the clothes hide, paint the rest -------------------------------------------
 bm = bmesh.new()
 bm.from_mesh(mesh)
-hidden = lambda p, b: wears(p, b, 0.03) or p.z < 0.06 or (b.startswith(("hand", "fingers", "tips", "thumb")) and forearm(p) > 1.02)
+hidden = lambda p, b: wears(p, b, 0.03) or p.z < 0.24 or (b.startswith("foreArm") and forearm(p) > CUFF + 0.1) or (b.startswith(("hand", "fingers", "tips", "thumb")) and forearm(p) > 1.02)
 bmesh.ops.delete(bm, geom=[f for f in bm.faces if hidden(f.calc_center_median(), BONE[f.verts[0].index])], context="FACES")
 for f in bm.faces:
     f.material_index = SKIN if f.calc_center_median().z > NECK.z + 0.03 and abs(f.calc_center_median().x) < 0.2 else SUIT
 bm.to_mesh(mesh)
 bm.free()
 for ob in [body, *parts]:
-    if "sway" not in ob.data.color_attributes:
-        reach = lambda p: float(np.clip((forearm(p) - 0.5) / 0.6, 0, 1))
-        ob.data.color_attributes.new("sway", "FLOAT_COLOR", "POINT").data.foreach_set("color", [c for v in ob.data.vertices for c in (0, reach(v.co), 0, 1)])
-    ob.data.color_attributes.active_color = ob.data.color_attributes["sway"]
+    tint(ob.data)
 
 # --- armature --------------------------------------------------------------------------------------
 arm = bpy.data.armatures.new("Rig")

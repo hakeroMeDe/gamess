@@ -50,7 +50,7 @@ describe('pendulum', () => {
     hang(p, v(0, 120, 0));
     let work = 0, last = energy(p);
     const start = last;
-    run(p, 30, { ...idle, rope: true }, () => { work += (GRAVITY * p.speed ** 3) / 95 ** 2 * STEP; last = energy(p); });
+    run(p, 30, { ...idle, rope: true }, () => { work += (GRAVITY * p.speed ** 3) / 120 ** 2 * STEP; last = energy(p); });
     expect(Math.abs(last + work - start) / (GRAVITY * 28)).toBeLessThan(0.02);
   });
   it('keeps the rope inextensible', () => {
@@ -60,13 +60,14 @@ describe('pendulum', () => {
     const length = p.rope.length;
     run(p, 20, { ...idle, rope: true }, () => expect(p.pos.distanceTo(v(0, 130, 0))).toBeLessThanOrEqual(length + 1e-3));
   });
-  it('keeps full momentum on release', () => {
+  it('keeps full momentum on release and throws the hero onward on the way up', () => {
     const p = new Player(new World(), v(30, 100, 0));
     hang(p, v(0, 130, 0));
     run(p, 1.2, { ...idle, rope: true });
     const before = p.vel.clone();
     p.step(idle);
-    expect(p.vel.distanceTo(before)).toBeLessThan(GRAVITY * STEP * 1.5);
+    expect(p.vel.dot(before) / before.length()).toBeGreaterThan(before.length() - GRAVITY * STEP * 1.5);
+    expect(p.vel.distanceTo(before)).toBeLessThan(8);
     expect(p.state).toBe('air');
   });
   it('gains speed when the rope is shortened', () => {

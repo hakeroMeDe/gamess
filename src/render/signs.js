@@ -5,11 +5,11 @@ import { random } from '../world/layout.js';
 import { clock, inHaze, ink } from './env.js';
 import { instanced, mesh, pack, unitBox } from './instancing.js';
 
-const SIZE = 2048, TALL = ['ОТЕЛЬ', 'ЛАПША', 'КИНО', 'ДЖАЗ', 'КНИГИ', 'ТАНЦЫ', 'АРКАДА', 'КОФЕ'], WIDE = ['КОМЕТА', 'ЛУНА-ПАРК', 'РАДИО 88', 'ОРБИТА'];
+const SIZE = 2048, HEIGHT = 3072, TALL = ['ОТЕЛЬ', 'ЛАПША', 'КИНО', 'ДЖАЗ', 'КНИГИ', 'ТАНЦЫ', 'АРКАДА', 'КОФЕ'], WIDE = ['КОМЕТА', 'ЛУНА-ПАРК', 'РАДИО 88', 'ОРБИТА'];
 const FONT = 'Impact, "Arial Black", "DejaVu Sans", sans-serif';
 
-/** Atlas cell in pixels: murals fill the top half, wide boards the next quarter, tall ones the last. */
-const cellOf = ([kind, i]) => (kind === 'mural' ? [i * 512, 0, 512, 512] : kind === 'wide' ? [(i % 2) * 1024, 512 + Math.floor(i / 2) * 256, 1024, 256] : [i * 256, 1024, 256, 1024]);
+/** Atlas cell in pixels, top to bottom: a row of murals, two of wide boards, one of tall ones and one of giant screens. */
+const cellOf = ([kind, i]) => (kind === 'mural' ? [i * 512, 0, 512, 512] : kind === 'wide' ? [(i % 2) * 1024, 512 + Math.floor(i / 2) * 256, 1024, 256] : kind === 'tall' ? [i * 256, 1024, 256, 1024] : [i * 1024, 2048, 1024, 1024]);
 
 const MURALS = [
   // Jellyfish under a pink moon.
@@ -45,8 +45,35 @@ const MURALS = [
   },
 ];
 
+/** Neon tube: a wide soft halo, the coloured glass and a white core. */
+const tube = (c, color, width, draw) => {
+  c.lineCap = c.lineJoin = 'round';
+  for (const [w, a, s] of [[width * 3.4, 0.16, color], [width * 2, 0.3, color], [width, 1, color], [width * 0.34, 0.9, '#fff']]) { c.globalAlpha = a; c.strokeStyle = s; c.lineWidth = w; c.beginPath(); draw(c); c.stroke(); }
+  c.globalAlpha = 1;
+};
+const GIANTS = [
+  // Octopus juggling moons.
+  (c) => {
+    c.fillStyle = '#ff2f9a'; c.beginPath(); c.moveTo(330, 520); c.bezierCurveTo(230, 330, 330, 130, 512, 130); c.bezierCurveTo(694, 130, 794, 330, 694, 520); c.quadraticCurveTo(512, 610, 330, 520); c.fill();
+    c.fillStyle = '#c0187c'; c.beginPath(); c.moveTo(600, 150); c.bezierCurveTo(780, 240, 770, 400, 694, 520); c.quadraticCurveTo(640, 555, 570, 565); c.bezierCurveTo(690, 430, 690, 260, 600, 150); c.fill();
+    for (let i = 0; i < 8; i++) { const s = i < 4 ? -1 : 1, k = i % 4, x = 512 + s * (36 + k * 44), y = 545 - k * 8, reach = 130 + k * 88, end = 900 - k * 165; tube(c, k % 2 ? '#ff5fb4' : '#ff2f9a', 38 - k * 3, () => { c.moveTo(x, y); c.bezierCurveTo(x + s * 20, y + 220, 512 + s * reach * 1.1, end + 110, 512 + s * reach, end); c.quadraticCurveTo(512 + s * (reach - 30), end - 60, 512 + s * (reach + 34), end - 74); }); }
+    for (const s of [-1, 1]) { c.fillStyle = '#fff6d8'; c.beginPath(); c.ellipse(512 + s * 82, 420, 50, 60, 0, 0, 7); c.fill(); c.fillStyle = '#1c1060'; c.beginPath(); c.ellipse(512 + s * 74, 430, 24, 34, 0, 0, 7); c.fill(); }
+    for (const [x, y, r] of [[150, 200, 62], [874, 180, 74], [512, 60, 0], [90, 520, 40], [940, 500, 44]]) if (r) tube(c, '#38e8ff', 16, () => { c.moveTo(x + r, y); c.arc(x, y, r, 0, 7); });
+  },
+  // Heron taking off over reeds.
+  (c) => {
+    c.fillStyle = '#ff8a3c'; c.beginPath(); c.arc(660, 400, 250, 0, 7); c.fill(); c.fillStyle = '#ffd24a'; c.beginPath(); c.arc(660, 400, 190, 0, 7); c.fill();
+    const wing = (color, ...p) => { c.fillStyle = color; c.beginPath(); c.moveTo(p[0], p[1]); for (let i = 2; i < p.length; i += 4) c.quadraticCurveTo(p[i], p[i + 1], p[i + 2], p[i + 3]); c.fill(); };
+    wing('#3f7cff', 400, 560, 300, 300, 60, 130, 130, 330, 150, 400, 210, 470, 420, 640); wing('#eaf6ff', 420, 560, 430, 260, 330, 70, 520, 200, 560, 330, 580, 460, 560, 600, 500, 660, 420, 560);
+    wing('#ffffff', 300, 640, 420, 540, 580, 560, 660, 540, 690, 450, 690, 370, 760, 350, 740, 400, 740, 440, 740, 560, 600, 640, 460, 730, 300, 640);
+    wing('#ff5a3c', 752, 350, 850, 360, 930, 392, 840, 388, 752, 384); c.fillStyle = '#1c1060'; c.beginPath(); c.arc(742, 366, 9, 0, 7); c.fill();
+    tube(c, '#ff5a3c', 14, () => { c.moveTo(330, 660); c.lineTo(130, 760); c.lineTo(70, 750); c.moveTo(350, 670); c.lineTo(170, 810); });
+    for (let i = 0; i < 9; i++) tube(c, i % 2 ? '#24f0c8' : '#38c8ff', 16, () => { c.moveTo(80 + i * 112, 1010); c.quadraticCurveTo(90 + i * 112, 900, 60 + i * 112 + (i % 3) * 36, 800 + (i % 4) * 32); });
+  },
+];
+
 function atlas() {
-  const canvas = Object.assign(document.createElement('canvas'), { width: SIZE, height: SIZE }), c = canvas.getContext('2d'), rnd = random(4);
+  const canvas = Object.assign(document.createElement('canvas'), { width: SIZE, height: HEIGHT }), c = canvas.getContext('2d'), rnd = random(4);
   const cell = (key, paint) => { const [x, y, w, h] = cellOf(key); c.save(); c.beginPath(); c.rect(x, y, w, h); c.clip(); c.translate(x, y); paint(w, h); c.restore(); };
   c.textAlign = 'center'; c.textBaseline = 'middle';
   MURALS.forEach((paint, i) => cell(['mural', i], (w, h) => {
@@ -56,6 +83,13 @@ function atlas() {
     paint(c);
     c.globalAlpha = 0.16; c.fillStyle = '#fff'; for (let k = 0; k < 26; k++) c.fillRect(rnd() * w, rnd() * h, 40 + rnd() * 160, 3); c.globalAlpha = 1;
     c.strokeStyle = '#aef4ff'; c.lineWidth = 12; c.strokeRect(10, 10, w - 20, h - 20);
+  }));
+  GIANTS.forEach((paint, i) => cell(['giant', i], (w, h) => {
+    const g = c.createLinearGradient(0, 0, 0, h);
+    g.addColorStop(0, ['#0c1c7c', '#3a1690'][i]); g.addColorStop(1, ['#4a0f7c', '#c0246c'][i]);
+    c.fillStyle = g; c.fillRect(0, 0, w, h);
+    paint(c);
+    c.strokeStyle = '#aef4ff'; c.lineWidth = 14; c.strokeRect(12, 12, w - 24, h - 24);
   }));
   const letter = (text, x, y, max) => { c.lineWidth = 16; c.strokeStyle = '#000'; c.strokeText(text, x, y, max); c.fillStyle = '#fff'; c.fillText(text, x, y, max); };
   WIDE.forEach((text, i) => cell(['wide', i], (w, h) => { c.fillStyle = '#555'; c.fillRect(0, 0, w, h); c.fillStyle = '#222'; c.fillRect(14, 14, w - 28, h - 28); c.font = `190px ${FONT}`; letter(text, w / 2, h / 2 + 8, w - 90); }));
@@ -72,8 +106,8 @@ export function buildSigns(signs) {
   const g = instanced(unitBox, {
     aMin: [4, pack(signs, (s) => [Math.min(s.x0, s.x1), s.y0, Math.min(s.z0, s.z1), s.axis === 'x' ? 1 : 0])],
     aSize: [4, pack(signs, (s, i) => [Math.abs(s.x1 - s.x0), s.y1 - s.y0, Math.abs(s.z1 - s.z0), i])],
-    aCell: [4, pack(signs, (s) => { const [x, y, w, h] = cellOf(s.tile); return [x / SIZE, 1 - (y + h) / SIZE, w / SIZE, h / SIZE]; })],
-    aTint: [4, pack(signs, (s) => [...s.color, s.tile[0] === 'mural' ? 1 : 0])],
+    aCell: [4, pack(signs, (s) => { const [x, y, w, h] = cellOf(s.tile); return [x / SIZE, 1 - (y + h) / HEIGHT, w / SIZE, h / HEIGHT]; })],
+    aTint: [4, pack(signs, (s) => [...s.color, s.tile[0] === 'mural' || s.tile[0] === 'giant' ? 1 : 0])],
   });
   material.positionNode = positionGeometry.mul(dim.xyz).add(at.xyz);
   material.colorNode = Fn(() => {

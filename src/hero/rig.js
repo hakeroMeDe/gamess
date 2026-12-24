@@ -46,7 +46,8 @@ export class Rig {
       const palm = f.clone().cross(thumb.addScaledVector(f, -thumb.dot(f))).multiplyScalar(side).normalize();
       this.limbs[`arm${s}`].curl = f.clone().cross(palm).normalize();
     }
-    this.hipHeight = bones.hips.at.y;
+    // Slightly large hands keep gestures readable at a distance.
+    for (const s of ['L', 'R']) bones[`hand${s}`].node.scale.setScalar(1.16);
   }
 
   #limb(a, b, c, pole, side) {

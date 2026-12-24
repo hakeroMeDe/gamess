@@ -25,9 +25,11 @@ const MIN_ROPE = 8;
 const CLEARANCE = 3.5;
 const RUN = 11;
 /** Player effort while swinging and the cap of the sideways alignment assist, m/s². */
-const PUMP = 6.5;
+const PUMP = 9;
 const ALIGN = 13;
-const TERMINAL = { spread: 46, fall: 56, dive: 88, swing: 95 };
+const TERMINAL = { spread: 66, fall: 56, dive: 96, swing: 120 };
+/** Extra speed, m/s, that a well-timed release on the way up throws the hero forward with. */
+const THROW = 7;
 const UP = new Vector3(0, 1, 0);
 
 const boxes = [], accel = new Vector3(), radial = new Vector3(), tangent = new Vector3(), prev = new Vector3(), tmp = new Vector3();
@@ -138,7 +140,11 @@ export class Player {
     if (!this.rope) return;
     this.rope = null;
     this.tension = 0;
-    if (this.state === 'swing') this.#set('air');
+    if (this.state === 'swing') {
+      const flat = Math.hypot(this.vel.x, this.vel.z), k = Math.min(1, Math.max(0, this.vel.y / 8)) * Math.min(1, flat / 14) * Math.max(0, 1 - this.speed / 58);
+      if (k) { this.vel.x += (this.vel.x / flat) * THROW * k; this.vel.z += (this.vel.z / flat) * THROW * k; this.vel.y += THROW * 0.35 * k; }
+      this.#set('air');
+    }
     this.events.push({ type: 'release', speed: this.speed });
   }
 
