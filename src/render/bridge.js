@@ -1,46 +1,29 @@
 /**
- * Suspension bridges: stone or steel towers, main cables, hangers, stiffening trusses, deck and lamps.
+ * Suspension bridges: stone or steel towers, main cables, hangers, stiffening trusses and deck.
  * Shapes follow the `Bridge` profile from the layout, the same one the colliders use.
  */
 import {
   BoxGeometry, CatmullRomCurve3, ExtrudeGeometry, Group, InstancedMesh, Matrix4, MeshBasicNodeMaterial, Path, Quaternion, Shape, TubeGeometry, Vector3,
 } from 'three/webgpu';
-import {
-  Fn, abs, cross, exp, float, fract, fwidth, max, mix, mod, normalWorld, normalize, positionWorld, smoothstep, step, texture, vec3, vec4,
-} from 'three/tsl';
+import { Fn, abs, floor, fract, fwidth, max, mix, normalWorld, positionWorld, select, smoothstep, step, vec2, vec3, vec4 } from 'three/tsl';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { FAR_SHORE, GROUND, SHORE } from '../world/layout.js';
-import { inHaze, load, shade } from './env.js';
-import { mesh } from './city.js';
+import { inHaze, ink, shade, sunlight } from './env.js';
+import { mesh } from './instancing.js';
 
 const UP = new Vector3(0, 1, 0);
-const stone = load('stone'), stoneN = load('stone_n', false), asphalt = load('asphalt');
-/** Lamp spacing along the main cables and truss lights along the deck. */
-const LAMPS = 12.5, PANEL = 7.5;
+/** Length of one stiffening-truss panel. */
+const PANEL = 7.5;
 
-/** Lamp colours: [cable lamps, truss lights]. */
-const LIGHT = { warm: [[1, 0.8, 0.56], [1, 0.5, 0.16]], blue: [[0.12, 0.42, 1], [1, 0.45, 0.14]] };
-
-/** World positions and colours of every bridge lamp, for `glints.js`. */
-export function bridgeLamps(g) {
-  const [cable, truss] = LIGHT[g.lamp], out = [];
-  for (const c of [g.cables[0], g.cables.at(-1)]) for (let z = SHORE + 6; z < FAR_SHORE; z += LAMPS) out.push({ p: [g.x + c, g.cable(z) + 0.75, z], color: cable, size: 1, streak: 1 });
-  for (const s of [-1, 1]) for (let z = SHORE + PANEL * 1.5; z < FAR_SHORE; z += PANEL * 2) out.push({ p: [g.x + s * g.half, g.deck(z) - 1.2, z], color: truss, size: 0.34, streak: 0.25 });
-  return out;
+/** Comic surface of one paint, varied by `pattern(p, n)`. */
+function surface(pattern) {
+  const material = new MeshBasicNodeMaterial();
+  material.colorNode = Fn(() => {
+    const p = positionWorld, n = normalWorld;
+    return vec4(inHaze(shade(pattern(p, n), n, p, sunlight(p, n)), p), 1);
+  })();
+  return material;
 }
-
-/** Light falling on bridge parts from its own lamps. */
-const ownLight = (g) => Fn(([p, n]) => {
-  const [cable, truss] = LIGHT[g.lamp].map((c) => vec3(...c)), dx = p.x.sub(g.x), d = abs(p.z.sub(g.mid));
-  const deck = float(41).sub(d.min(345).div(345).pow(2).mul(5)), dz = mod(p.z.sub(PANEL * 0.5), PANEL * 2).sub(PANEL), side = abs(dx).sub(g.half);
-  const r2 = side.mul(side).add(dz.mul(dz)).add(p.y.sub(deck).add(1.2).pow(2));
-  const river = smoothstep(-4, 4, p.z).mul(smoothstep(FAR_SHORE + 4, FAR_SHORE - 4, p.z));
-  const inside = truss.mul(float(1).div(r2.mul(0.5).add(1))).mul(1.5);
-  const wash = truss.mul(exp(abs(p.y.sub(deck).sub(3)).mul(-0.11))).mul(0.11);
-  const span = d.sub(190).abs(), near = abs(abs(dx).sub(14.2)), top = float(g.top - 2);
-  const high = cable.mul(exp(max(top.sub(p.y), 0).mul(-0.05).sub(span.mul(0.06)).sub(near.mul(0.12)))).mul(0.2).mul(n.y.mul(0.2).add(0.8));
-  return inside.add(wash).mul(river).add(high);
-});
 
 /** Collects straight members and draws them as one instanced box. */
 class Beams {
@@ -59,29 +42,15 @@ class Beams {
   }
 }
 
-function steel(g, tone) {
-  const material = new MeshBasicNodeMaterial(), light = ownLight(g);
-  material.colorNode = Fn(() => {
-    const p = positionWorld, n = normalWorld, q = p.yz.add(p.x).div(3);
-    // Old paint: blotches, rust runs and dirt on the upward faces.
-    const paint = texture(stone, q).r.mul(1.5).add(texture(stone, q.mul(3.7)).g.mul(1.2)).add(0.15), rust = smoothstep(0.35, 0.12, texture(stone, p.zy.mul(0.13).add(0.4)).r).mul(0.6);
-    const albedo = mix(vec3(...tone), vec3(0.16, 0.075, 0.04), rust).mul(paint).mul(smoothstep(1, 0.2, n.y).mul(0.5).add(0.5));
-    return vec4(inHaze(shade(albedo, n, 0.25, float(0.8)).add(albedo.mul(light(p, n)).mul(1.1)), p), 1);
-  })();
-  return material;
-}
+const steel = (tone) => surface(() => tone);
 
-function masonry(g) {
-  const material = new MeshBasicNodeMaterial(), light = ownLight(g);
-  material.colorNode = Fn(() => {
-    const p = positionWorld, g0 = normalWorld, a = abs(g0), uv = mix(mix(p.xy, p.zy, step(0.6, a.x)), p.xz, step(0.6, a.y)).div(7);
-    const t = texture(stoneN, uv).xyz, tangent = normalize(cross(vec3(0.001, 1, 0.002), g0)), n = normalize(g0.add(tangent.mul(t.x.sub(0.5)).add(cross(g0, tangent).mul(t.y.sub(0.5))).mul(1.7)));
-    const grime = smoothstep(6, 40, p.y).mul(0.55).add(0.45);
-    const albedo = texture(stone, uv).rgb.mul(vec3(1.05, 0.88, 0.78)).mul(grime);
-    return vec4(inHaze(shade(albedo, n, 0.04, float(0.9)).add(albedo.mul(light(p, n)).mul(1.5)), p), 1);
-  })();
-  return material;
-}
+/** Coursed granite with light joints. */
+const masonry = () => surface((p, n) => {
+  const u = select(abs(n.x).greaterThan(0.6), p.z, p.x), w = fwidth(p.y).add(fwidth(u)), row = floor(p.y.div(1.5)), q = vec2(u.div(3.2).add(row.mul(0.5)), p.y.div(1.5));
+  const joint = max(step(fract(q.x), 0.04), step(fract(q.y), 0.08)).mul(smoothstep(0.6, 0.1, w));
+  const odd = fract(floor(q.x).mul(0.37).add(row.mul(0.61))).mul(0.24).add(0.86);
+  return mix(ink(0xc89a86).mul(odd), ink(0x7a4f72), joint.mul(0.6));
+});
 
 /** Granite tower with two pointed arches, cornice and pier. */
 function tower(g) {
@@ -117,21 +86,18 @@ function deck(g) {
       if (a > GROUND + 6 && Math.round((z - start) / 5) % 6 === 0) parts.push(new BoxGeometry(3, a - GROUND, 2.4).translate(g.x + s * 8, (a + GROUND) / 2 - 0.6, z));
     }
   }
-  const material = new MeshBasicNodeMaterial(), light = ownLight(g);
-  material.colorNode = Fn(() => {
-    const p = positionWorld, n = normalWorld, up = step(0.7, n.y), x = abs(p.x.sub(g.x)), w = fwidth(p.x).add(0.02);
-    const line = (c) => smoothstep(w.add(0.07), 0.05, abs(x.sub(c)));
+  const material = surface((p, n) => {
+    const x = abs(p.x.sub(g.x)), w = fwidth(p.x).add(0.02), line = (c) => smoothstep(w.add(0.08), 0.05, abs(x.sub(c)));
     const paint = max(max(line(2.4), line(12.3)), max(line(5.9), line(9.25)).mul(step(0.5, fract(p.z.div(8)))));
-    const albedo = mix(vec3(0.05), mix(texture(asphalt, p.xz.div(5)).rgb.mul(0.5), vec3(0.5), paint.mul(0.75)), up);
-    return vec4(inHaze(shade(albedo, n, 0.1, float(0.8)).add(albedo.mul(light(p, n)).mul(1.3)), p), 1);
-  })();
+    return mix(ink(0x7a5a78), mix(mix(ink(0x4a4a86), ink(0xb08a90), step(x, 1.9)), ink(0xf6ead8), paint), step(0.7, n.y));
+  });
   return mesh(mergeGeometries(parts), material);
 }
 
 /** @returns {Group} */
 export function buildBridge(g) {
   const group = new Group(), beams = new Beams(), { x, half } = g;
-  const rail = steel(g, g.stone ? [0.22, 0.19, 0.16] : [0.1, 0.13, 0.17]);
+  const rail = steel(g.stone ? ink(0xa87a78) : ink(0xe0503c));
   for (let z = SHORE; z < FAR_SHORE; z += PANEL) {
     const a = g.deck(z), b = g.deck(z + PANEL);
     for (const s of [-1, 1]) {
@@ -159,7 +125,7 @@ export function buildBridge(g) {
   }
   for (const c of g.cables) group.add(mesh(new TubeGeometry(cableCurve(g, c), 260, 0.36, 8), rail));
   if (g.stone) {
-    const t = tower(g), material = masonry(g);
+    const t = tower(g), material = masonry();
     for (const z of g.towers) { const m = mesh(t, material); m.position.set(x, 0, z); m.updateMatrixWorld(); group.add(m); }
   } else for (const z of g.towers) {
     for (const s of [-1, 1]) for (const [dx, dz] of [[-1.2, -1.8], [1.2, -1.8], [-1.2, 1.8], [1.2, 1.8]]) beams.add([x + s * 14.2 + dx, -6, z + dz], [x + s * 14.2 + dx, g.top, z + dz], 1, 1);

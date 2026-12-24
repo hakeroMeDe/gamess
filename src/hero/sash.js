@@ -1,5 +1,6 @@
-/** Two-tailed signal sash at the small of the back: a verlet ribbon driven by airflow and gravity. */
-import { BufferAttribute, BufferGeometry, DoubleSide, DynamicDrawUsage, Mesh, MeshStandardNodeMaterial, Vector3 } from 'three/webgpu';
+/** The two loose tails of the scarf: verlet ribbons driven by airflow and gravity. */
+import { BufferAttribute, BufferGeometry, DynamicDrawUsage, Mesh, Vector3 } from 'three/webgpu';
+import { ribbon } from './look.js';
 
 const NODES = 12, LINK = 0.105, STEP = 1 / 90;
 const wind = new Vector3(), side = new Vector3(), along = new Vector3(), v = new Vector3();
@@ -13,8 +14,8 @@ export class Sash {
     const geometry = new BufferGeometry(), index = [];
     this.position = new BufferAttribute(new Float32Array(2 * NODES * 2 * 3), 3).setUsage(DynamicDrawUsage);
     for (let t = 0; t < 2; t++) for (let i = 0; i < NODES - 1; i++) { const a = (t * NODES + i) * 2; index.push(a, a + 1, a + 2, a + 2, a + 1, a + 3); }
-    geometry.setIndex(index).setAttribute('position', this.position);
-    this.mesh = new Mesh(geometry, new MeshStandardNodeMaterial({ color: 0xd8571a, emissive: 0x2a0b02, roughness: 0.8, side: DoubleSide }));
+    geometry.setIndex(index).setAttribute('position', this.position).setAttribute('along', new BufferAttribute(Float32Array.from({ length: 4 * NODES }, (_, i) => (i >> 1) % NODES / (NODES - 1)), 1));
+    this.mesh = new Mesh(geometry, ribbon());
     this.mesh.frustumCulled = false;
   }
 
@@ -27,7 +28,7 @@ export class Sash {
       p[0].copy(roots[k]);
       p.forEach((x, i) => {
         along.subVectors(p[Math.min(i + 1, NODES - 1)], p[Math.max(i - 1, 0)]).normalize();
-        side.copy(right).addScaledVector(along, -right.dot(along)).normalize().multiplyScalar(0.026 + 0.022 * (i / NODES));
+        side.copy(right).addScaledVector(along, -right.dot(along)).normalize().multiplyScalar(0.034 + 0.042 * (i / NODES));
         const j = (k * NODES + i) * 2;
         this.position.setXYZ(j, x.x - side.x, x.y - side.y, x.z - side.z).setXYZ(j + 1, x.x + side.x, x.y + side.y, x.z + side.z);
       });

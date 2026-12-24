@@ -1,207 +1,130 @@
 /**
- * Draws the layout's buildings, streets, trees, lamps and moving traffic.
+ * Draws the layout: buildings, roof pieces, streets, trees, the elevated railway, traffic and boats.
  *
- * Everything is instanced and placed in the vertex shader, so the whole metropolis is about a dozen draw
- * calls. Windows, the rooms behind them and wall materials are computed in `facade()`.
+ * Everything is instanced and placed in the vertex shader, so the whole metropolis is a few dozen draw
+ * calls. Walls and windows are computed in `facade.js`, signs in `signs.js`.
  */
 import {
-  BoxGeometry, BufferAttribute, BufferGeometry, ConeGeometry, CylinderGeometry, DoubleSide, ExtrudeGeometry, Group, IcosahedronGeometry, InstancedBufferAttribute,
-  InstancedBufferGeometry, Mesh, MeshBasicNodeMaterial, PlaneGeometry, Shape,
+  BoxGeometry, BufferAttribute, BufferGeometry, ConeGeometry, CylinderGeometry, DoubleSide, ExtrudeGeometry, Group, IcosahedronGeometry, MeshBasicNodeMaterial, PlaneGeometry, Shape, SphereGeometry,
 } from 'three/webgpu';
 import {
-  Fn, abs, attribute, cameraPosition, clamp, cos, dot, float, floor, fract, fwidth, hash, length, max, min, mix, mod, normalGeometry, normalize, positionGeometry,
-  positionWorld, pow, reflect, select, sin, smoothstep, step, texture, varying, vec2, vec3, vec4,
+  Fn, abs, attribute, clamp, cos, dot, float, floor, fract, fwidth, hash, max, min, mix, mod, normalGeometry, normalize, positionGeometry, positionWorld, select, sin, smoothstep, step, varying, vec2, vec3, vec4,
 } from 'three/tsl';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { CITY, CURB, FAR, GROUND, ORIGIN_Z, PITCH, STYLE, random } from '../world/layout.js';
-import { LAMP, clock, inHaze, lampPool, load, shade, softSky } from './env.js';
+import { CITY, CURB, FAR, GROUND, ORIGIN_Z, PITCH, RAIL, SHORE, FAR_SHORE, random } from '../world/layout.js';
+import { clock, inHaze, ink, lampPool, shade, sunlight } from './env.js';
+import { WINDOW, facade } from './facade.js';
+import { instanced, mesh, pack, unitBox } from './instancing.js';
+import { buildSigns } from './signs.js';
 
-/** Turns a geometry into an instanced one with the given `{name: [itemSize, Float32Array]}` attributes. */
-export function instanced(geometry, attributes) {
-  const g = new InstancedBufferGeometry();
-  g.index = geometry.index;
-  for (const name of ['position', 'normal', 'part']) if (geometry.attributes[name]) g.setAttribute(name, geometry.attributes[name]);
-  for (const [name, [size, data]] of Object.entries(attributes)) {
-    g.setAttribute(name, new InstancedBufferAttribute(data, size));
-    g.instanceCount = data.length / size;
-  }
-  return g;
-}
-
-export function mesh(geometry, material) {
-  const m = new Mesh(geometry, material);
-  m.frustumCulled = false;
-  return m;
-}
-
-const pack = (list, f) => Float32Array.from(list.flatMap(f));
-const unitBox = new BoxGeometry().translate(0.5, 0.5, 0.5);
-const brick = load('brick'), concrete = load('concrete'), asphalt = load('asphalt'), asphaltN = load('asphalt_n', false);
-const lum = (c) => dot(c, vec3(0.3, 0.6, 0.1));
-
-/** Window opening per style: [side margin, sill, head, wall gloss], as fractions of a bay and a floor. */
-const WINDOW = { [STYLE.brick]: [0.29, 0.24, 0.8, 0.15], [STYLE.concrete]: [0.16, 0.25, 0.84, 0.25], [STYLE.glass]: [0.035, 0.07, 0.97, 1], [STYLE.deco]: [0.3, 0.12, 0.86, 0.2], [STYLE.ribbon]: [0.02, 0.32, 0.84, 0.35], [STYLE.blank]: [1, 0, 0, 0.1] };
-
-/** Colour seen through a lit window: a parallax room with back wall, lamp, furniture and curtains. */
-const room = Fn(([f, size, view, seed]) => {
-  const at = f.mul(size), depth = float(4.2).add(seed.mul(2)), inv = vec3(1).div(vec3(view.x, view.y, max(view.z, 0.05)));
-  const tx = select(view.x.greaterThan(0), size.x.sub(at.x), at.x.negate()).mul(inv.x), ty = select(view.y.greaterThan(0), size.y.sub(at.y), at.y.negate()).mul(inv.y), tz = depth.mul(inv.z);
-  const t = min(tx, min(ty, tz)), hit = vec3(at, 0).add(view.mul(t)), h = hit.div(vec3(size, depth));
-  const back = step(tz, min(tx, ty)), ceiling = step(ty, min(tx, tz)).mul(step(0, view.y)), ground = step(ty, min(tx, tz)).mul(step(view.y, 0));
-  const lampAt = vec3(size.x.mul(0.5), size.y.mul(0.93), depth.mul(0.45)), glow = float(1.5).div(length(hit.sub(lampAt)).pow(2).mul(0.5).add(1));
-  const wall = mix(vec3(0.75, 0.68, 0.6), vec3(0.45, 0.55, 0.62), step(0.6, fract(seed.mul(13.7))));
-  const base = mix(mix(wall, vec3(0.95), ceiling), vec3(0.22, 0.13, 0.08), ground);
-  const u = h.x.add(seed.mul(0.4)), shelf = step(h.y, fract(seed.mul(31.3)).mul(0.35).add(0.18)).mul(step(0.25, fract(u.mul(1.7)))).mul(back);
-  const picture = back.mul(step(abs(fract(u.mul(2)).sub(0.5)), 0.2)).mul(step(abs(h.y.sub(0.58)), 0.1));
-  const lampDisc = ceiling.mul(smoothstep(0.55, 0.3, length(hit.xz.sub(lampAt.xz)))).mul(4);
-  return base.mul(glow.add(0.12)).mul(float(1).sub(shelf.mul(0.82))).mul(float(1).sub(picture.mul(0.6))).add(lampDisc);
-});
-
-const facade = Fn(() => {
-  const aMin = varying(attribute('aMin', 'vec4')), aSize = varying(attribute('aSize', 'vec4')), aCell = varying(attribute('aCell', 'vec4')), aWin = varying(attribute('aWin', 'vec4'));
-  const n = varying(normalGeometry), p = positionWorld, q = p.sub(aMin.xyz), seed = aSize.w, tone = aMin.w;
-  const alongZ = step(0.5, abs(n.x)), side = step(abs(n.y), 0.5);
-  const u = mix(q.x, q.z, alongZ), width = mix(aSize.x, aSize.z, alongZ);
-  const bay = width.div(max(floor(width.div(aCell.x).add(0.5)), 1)), size = vec2(bay, aCell.y);
-  const uv = vec2(u, q.y).div(size), cell = floor(uv), f = fract(uv), w = max(fwidth(vec2(u, q.y).div(size)), 1e-4);
-  const lod = smoothstep(0.35, 1.1, max(w.x, w.y));
-
-  const box = (lo, hi, x, e) => smoothstep(lo.sub(e), lo.add(e), x).mul(smoothstep(hi.add(e), hi.sub(e), x));
-  const sharp = box(aWin.x, float(1).sub(aWin.x), f.x, w.x.mul(0.6)).mul(box(aWin.y, aWin.z, f.y, w.y.mul(0.6)));
-  const area = max(float(1).sub(aWin.x.mul(2)), 0).mul(max(aWin.z.sub(aWin.y), 0));
-  const open = mix(sharp, area, lod).mul(side).toVar();
-
-  // Which rooms are awake, and in what light.
-  const id = dot(cell, vec2(7.13, 157.31)).add(seed.mul(9173)).add(n.x.mul(31)).add(n.z.mul(57)), h1 = hash(id), h2 = hash(id.add(71.7)), h3 = hash(id.add(133.1));
-  const office = hash(cell.y.mul(3.7).add(seed.mul(777))), street = step(aMin.y, 5).mul(step(cell.y, 0.5));
-  const chance = clamp(aCell.z.mul(0.75).add(step(0.9, office).mul(aWin.w).mul(0.55)).add(street.mul(0.45)), 0, 0.95);
-  const lit = step(h1, chance);
-  const warm = vec3(1, 0.6, 0.28), white = vec3(1, 0.86, 0.68), cool = vec3(0.62, 0.84, 1);
-  const cold = fract(seed.mul(17.3)).mul(0.55).add(aWin.w.mul(0.25)), tint = select(h2.lessThan(cold), mix(white, cool, step(0.5, h3)), mix(warm, white, h3.mul(0.7)));
-  const power = pow(hash(id.add(211.3)), 1.6).mul(1.15).add(0.22);
-
-  const view = normalize(p.sub(cameraPosition)), t = vec3(mix(float(1), 0, alongZ), 0, mix(float(0), 1, alongZ));
-  const local = vec3(dot(view, t), view.y, dot(view, n).negate());
-  const inside = room(f, size, local, h2);
-  const curtain = smoothstep(0.02, 0.05, abs(f.x.sub(0.5)).sub(h3.mul(0.35).add(0.06))).mul(step(0.35, h2)), blind = step(float(1).sub(h2.mul(0.5)), f.y).mul(step(h3, 0.4));
-  const seen = mix(inside, vec3(0.5).mul(sin(f.x.mul(bay).mul(42)).mul(0.12).add(0.88)), clamp(curtain.add(blind), 0, 1).mul(0.85));
-  const bars = float(1).sub(smoothstep(0.022, 0.012, abs(fract(f.x.sub(aWin.x).div(float(1).sub(aWin.x.mul(2)).add(1e-4)).mul(2)).sub(0.5)).sub(0.5).abs()).mul(0.85)).mul(float(1).sub(smoothstep(0.03, 0.02, abs(f.y.sub(mix(aWin.y, aWin.z, 0.52)))).mul(step(aWin.w, 0.5)).mul(0.85)));
-  const near = smoothstep(0.28, 0.06, max(w.x, w.y)), interior = mix(vec3(0.42), seen.mul(bars), near);
-  const windowLight = interior.mul(tint).mul(power).mul(mix(lit, chance, smoothstep(0.7, 1.8, max(w.x, w.y)))).mul(1.5);
-
-  // Walls: masonry texture, floor bands and grime.
-  const tuv = vec2(u, q.y), isBrick = step(abs(aCell.w), 0.5);
-  const masonry = mix(lum(texture(concrete, tuv.div(6)).rgb).mul(4.2), lum(texture(brick, tuv.div(2.4)).rgb).mul(4), isBrick);
-  const clay = mix(vec3(0.2, 0.085, 0.055), vec3(0.24, 0.19, 0.14), tone), stone = mix(vec3(0.12, 0.13, 0.15), vec3(0.3, 0.28, 0.25), tone);
-  const band = float(1).add(smoothstep(0.07, 0.05, abs(f.y.sub(0.04))).mul(0.5).mul(float(1).sub(lod)));
-  const wall = mix(stone, clay, isBrick).mul(mix(float(1), masonry, 0.75)).mul(band).mul(side.mul(0.65).add(0.35));
-  const canyon = smoothstep(-20, 70, p.y).mul(0.85).add(0.15);
-  const reveal = smoothstep(0, 0.12, f.y.sub(aWin.y)).mul(0.4).add(0.6);
-  const solid = shade(wall, n, aWin.w.mul(0.12), canyon).add(wall.mul(lampPool(p)).mul(0.7));
-  const r = reflect(view, n.add(vec3(h2.sub(0.5), h3.sub(0.5), h1.sub(0.5)).mul(0.03)));
-  const fres = pow(float(1).sub(clamp(dot(view, n).negate(), 0, 1)), 4).mul(0.85).add(0.1);
-  const glass = softSky(vec3(r.x, abs(r.y), r.z)).mul(fres).mul(canyon).mul(aWin.w.mul(0.6).add(0.4)).mul(reveal).add(windowLight);
-  return vec4(inHaze(mix(solid, glass, open), p), 1);
-});
-
-function buildings(layout) {
-  const { masses } = layout;
-  const g = instanced(unitBox, {
-    aMin: [4, pack(masses, (m) => [m.x0, m.y0, m.z0, m.tone])],
-    aSize: [4, pack(masses, (m) => [m.x1 - m.x0, m.y1 - m.y0, m.z1 - m.z0, m.seed])],
-    aCell: [4, pack(masses, (m) => [m.bay, m.floor, m.lit, m.style])],
-    aWin: [4, pack(masses, (m) => WINDOW[m.style])],
+function buildings({ masses }) {
+  const drum = new CylinderGeometry(0.5, 0.5, 1, 48).translate(0.5, 0.5, 0.5);
+  return [false, true].map((round) => {
+    const list = masses.filter((m) => !!m.round === round), material = new MeshBasicNodeMaterial();
+    material.positionNode = positionGeometry.mul(attribute('aSize', 'vec4').xyz).add(attribute('aMin', 'vec4').xyz);
+    material.colorNode = facade(round);
+    return mesh(instanced(round ? drum : unitBox, {
+      aMin: [4, pack(list, (m) => [m.x0, m.y0, m.z0, m.seed])], aSize: [4, pack(list, (m) => [m.x1 - m.x0, m.y1 - m.y0, m.z1 - m.z0, m.style])],
+      aCell: [3, pack(list, (m) => [m.bay, m.floor, m.lit])], aWin: [4, pack(list, (m) => WINDOW[m.style])], aWall: [3, pack(list, (m) => m.wall)], aTrim: [3, pack(list, (m) => m.trim)],
+    }), material);
   });
-  const material = new MeshBasicNodeMaterial();
-  material.positionNode = positionGeometry.mul(attribute('aSize', 'vec4').xyz).add(attribute('aMin', 'vec4').xyz);
-  material.colorNode = facade();
-  return mesh(g, material);
 }
 
-/** Plain boxes: parapets, roof machinery, masts, billboards. `glow` lights them from within. */
-function props(layout) {
-  const boxes = layout.trims.map((t) => [t.x0, t.y0, t.z0, t.x1, t.y1, t.z1, 0.1 + t.tone * 0.1, 0, 0, 0]);
-  for (const u of layout.units) boxes.push([u.x - u.sx / 2, u.y, u.z - u.sz / 2, u.x + u.sx / 2, u.y + u.sy, u.z + u.sz / 2, 0.16, 0, 0, 0]);
-  for (const m of layout.masts) {
-    boxes.push([m.x - m.r, m.y, m.z - m.r, m.x + m.r, m.y + m.h, m.z + m.r, 0.12, ...(m.beacon ? [1.5, 1.7, 2.4] : [0, 0, 0])]);
-    if (m.light) boxes.push([m.x - 0.45, m.y + m.h, m.z - 0.45, m.x + 0.45, m.y + m.h + 0.9, m.z + 0.45, 0.1, 7, 0.35, 0.2]);
+const flat = (g) => { const out = g.index ? g.toNonIndexed() : g; out.computeVertexNormals(); return out; };
+const poly = (points, faces) => flat(new BufferGeometry().setAttribute('position', new BufferAttribute(new Float32Array(points.flat()), 3)).setIndex(faces));
+const bar = (a, b, r) => { const [dx, dy, dz] = b.map((v, i) => v - a[i]), len = Math.hypot(dx, dy, dz); return new BoxGeometry(r, len, r).rotateX(Math.atan2(Math.hypot(dx, dz), dy)).rotateY(Math.atan2(dx, dz)).translate(...a.map((v, i) => (v + b[i]) / 2)); };
+
+/** Shapes for `solids`, all standing on the origin inside a unit cube; `w`, `h`, `d` stretch them. */
+const SHAPES = {
+  box: new BoxGeometry().translate(0, 0.5, 0),
+  pole: new CylinderGeometry(0.5, 0.5, 1, 12).translate(0, 0.5, 0),
+  disc: new CylinderGeometry(0.5, 0.5, 1, 48).translate(0, 0.5, 0),
+  ball: new IcosahedronGeometry(0.5, 2),
+  dome: flat(new SphereGeometry(0.5, 20, 8, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 2, 1)),
+  pyramid: flat(new ConeGeometry(Math.SQRT1_2, 1, 4).rotateY(Math.PI / 4).translate(0, 0.5, 0)),
+  spire: flat(mergeGeometries([new CylinderGeometry(0.3, 0.5, 0.3, 8).translate(0, 0.15, 0), new ConeGeometry(0.27, 0.72, 8).translate(0, 0.64, 0)])),
+  prism: poly([[-0.5, 0, -0.5], [0.5, 0, -0.5], [0.5, 0, 0.5], [-0.5, 0, 0.5], [-0.5, 1, 0], [0.5, 1, 0]], [3, 2, 5, 3, 5, 4, 1, 0, 4, 1, 4, 5, 0, 3, 4, 2, 1, 5]),
+  hip: poly([[-0.5, 0, -0.5], [0.5, 0, -0.5], [0.5, 0, 0.5], [-0.5, 0, 0.5], [-0.34, 1, -0.34], [0.34, 1, -0.34], [0.34, 1, 0.34], [-0.34, 1, 0.34]], [3, 2, 6, 3, 6, 7, 1, 0, 4, 1, 4, 5, 0, 3, 7, 0, 7, 4, 2, 1, 5, 2, 5, 6, 7, 6, 5, 7, 5, 4]),
+  wedge: poly([[-0.5, 0, -0.5], [0.5, 0, -0.5], [0.5, 0, 0.5], [-0.5, 0, 0.5], [0.5, 1, -0.5], [0.5, 1, 0.5]], [3, 2, 5, 1, 0, 4, 2, 1, 4, 2, 4, 5, 0, 3, 5, 0, 5, 4]),
+  truss: flat(mergeGeometries([[-1, -1], [1, -1], [1, 1], [-1, 1]].flatMap(([a, b], i, all) => { const [c, d] = all[(i + 1) % 4]; return [bar([a * 0.45, 0, b * 0.45], [a * 0.45, 1, b * 0.45], 0.1), bar([a * 0.45, 0, b * 0.45], [c * 0.45, 1, d * 0.45], 0.06), bar([a * 0.45, 0, b * 0.45], [c * 0.45, 0, d * 0.45], 0.06)]; }))),
+  ladder: flat(mergeGeometries([bar([-0.4, 0, -0.45], [-0.4, 1, 0.45], 0.06), bar([0.4, 0, -0.45], [0.4, 1, 0.45], 0.06)])),
+};
+
+function pieces({ solids, trims, rails }) {
+  const list = [...solids, ...trims.map((t) => ({ shape: 'box', x: (t.x0 + t.x1) / 2, y: t.y0, z: (t.z0 + t.z1) / 2, w: t.x1 - t.x0, h: t.y1 - t.y0, d: t.z1 - t.z0, color: t.color, glow: t.glow }))];
+  const iron = [0.09, 0.07, 0.22], box = (x, y, z, w, h, d, color = iron) => list.push({ shape: 'box', x, y, z, w, h, d, color, glow: 0 });
+  for (const x of rails) {
+    for (const s of [-1, 1]) box(x, GROUND, RAIL.z + s * 3.6, 0.8, RAIL.y - 1.4 - GROUND, 0.8);
+    box(x, RAIL.y - 2.2, RAIL.z, 0.9, 0.8, 9.2);
   }
-  for (const s of layout.signs) boxes.push([s.x - s.w / 2, s.y, s.z - 0.3, s.x + s.w / 2, s.y + s.h, s.z + 0.3, 0.1, ...(s.hue < 0.5 ? [0.1, 0.9, 0.95] : [1.2, 0.35, 0.18])]);
-  for (const l of layout.lamps) {
-    const y = GROUND + CURB, hx = l.x + l.dx * 1.4;
-    boxes.push([l.x - 0.09, y, l.z - 0.09, l.x + 0.09, y + 6.6, l.z + 0.09, 0.05, 0, 0, 0], [Math.min(l.x, hx) - 0.06, y + 6.5, l.z - 0.06, Math.max(l.x, hx) + 0.06, y + 6.62, l.z + 0.06, 0.05, 0, 0, 0]);
-    boxes.push([hx - 0.32, y + 6.36, l.z - 0.16, hx + 0.32, y + 6.5, l.z + 0.16, 0.1, LAMP.r * 9, LAMP.g * 9, LAMP.b * 9]);
-  }
-  const g = instanced(unitBox, {
-    aMin: [3, pack(boxes, (b) => b.slice(0, 3))], aSize: [3, pack(boxes, (b) => [b[3] - b[0], b[4] - b[1], b[5] - b[2]])], aGlow: [4, pack(boxes, (b) => [b[7], b[8], b[9], b[6]])],
-  });
-  const material = new MeshBasicNodeMaterial(), glow = varying(attribute('aGlow', 'vec4'));
-  material.positionNode = positionGeometry.mul(attribute('aSize', 'vec3')).add(attribute('aMin', 'vec3'));
+  for (let x = CITY.x0; x < CITY.x1; x += 20) for (const s of [-1, 1]) { box(x + 10, RAIL.y - 1.4, RAIL.z + s * 4.3, 20, 1.5, 0.4); box(x + 10, RAIL.y + 0.02, RAIL.z + s * 2.6, 20, 0.16, 0.16, [0.5, 0.42, 0.6]); box(x + 10, RAIL.y + 0.02, RAIL.z + s * 1.2, 20, 0.16, 0.16, [0.5, 0.42, 0.6]); }
+  for (let x = CITY.x0; x < CITY.x1; x += 1.4) box(x, RAIL.y - 0.3, RAIL.z, 0.5, 0.3, 8.4, [0.2, 0.11, 0.2]);
+  const material = new MeshBasicNodeMaterial({ side: DoubleSide }), at = attribute('aAt', 'vec4'), dim = attribute('aDim', 'vec4'), lying = step(0.5, dim.w).mul(step(dim.w, 1.5)), flip = step(1.5, dim.w).mul(-2).add(1), g = positionGeometry.mul(vec3(flip, 1, flip)).mul(dim.xyz), nrm = normalGeometry.mul(vec3(flip, 1, flip)).div(dim.xyz);
+  material.positionNode = mix(g, vec3(g.y.sub(dim.y.mul(0.5)), g.x, g.z), lying).add(at.xyz);
+  const normal = varying(mix(nrm, vec3(nrm.y, nrm.x, nrm.z), lying)), tint = varying(attribute('aTint', 'vec3')), glow = varying(at.w);
   material.colorNode = Fn(() => {
-    const p = positionWorld, n = varying(normalGeometry), albedo = vec3(1, 0.96, 0.9).mul(glow.w).mul(lum(texture(concrete, p.xz.add(p.y).div(4)).rgb).mul(2.2).add(0.4));
-    return vec4(inHaze(shade(albedo, n, 0.15, smoothstep(-20, 60, p.y).mul(0.8).add(0.2)).add(albedo.mul(lampPool(p))).add(glow.rgb), p), 1);
+    const p = positionWorld, n = normalize(normal);
+    return vec4(inHaze(shade(tint, n, p, sunlight(p, n)).add(tint.mul(glow)), p), 1);
   })();
-  return mesh(g, material);
+  return Object.entries(SHAPES).map(([shape, geometry]) => {
+    const own = list.filter((s) => s.shape === shape);
+    return mesh(instanced(geometry, { aAt: [4, pack(own, (s) => [s.x, s.y, s.z, s.glow])], aDim: [4, pack(own, (s) => [s.w, s.h, s.d, s.axis === 'x' ? 1 : s.flip ? 2 : 0])], aTint: [3, pack(own, (s) => s.color)] }), material);
+  });
 }
 
 function tanks({ tanks: list }) {
-  const legs = [-1, 1].flatMap((x) => [-1, 1].map((z) => new BoxGeometry(0.18, 2.6, 0.18).translate(x * 1.1, 1.3, z * 1.1)));
-  const shape = mergeGeometries([new CylinderGeometry(1.8, 1.8, 3.2, 20).translate(0, 4.1, 0), new ConeGeometry(2, 1.3, 20).translate(0, 6.3, 0), ...legs]);
+  const legs = [-1, 1].flatMap((x) => [-1, 1].map((z) => new BoxGeometry(0.2, 2.6, 0.2).translate(x * 1.1, 1.3, z * 1.1)));
+  const shape = mergeGeometries([new CylinderGeometry(1.8, 1.8, 3.2, 20).translate(0, 4.1, 0), new ConeGeometry(2.1, 1.4, 20).translate(0, 6.35, 0), ...legs, ...[-1, 1].map((s) => bar([-1.1, 0.2, s * 1.1], [1.1, 2.4, s * 1.1], 0.1))]);
   const material = new MeshBasicNodeMaterial(), at = attribute('aAt', 'vec4');
   material.positionNode = positionGeometry.mul(at.w).add(at.xyz);
   material.colorNode = Fn(() => {
-    const g = varying(positionGeometry), planks = step(0.12, fract(float(g.x).div(max(abs(g.z), 0.3)).mul(5))).mul(0.4).add(0.6);
-    return vec4(inHaze(shade(vec3(0.13, 0.085, 0.06).mul(planks), normalize(varying(normalGeometry)), 0.05, float(1)), positionWorld), 1);
+    const g = varying(positionGeometry), n = normalize(varying(normalGeometry)), p = positionWorld, planks = step(0.14, fract(g.x.div(max(abs(g.z), 0.3)).mul(4))).mul(0.3).add(0.7), hoop = step(abs(fract(g.y.sub(2.5).div(1.05)).sub(0.5)), 0.05).mul(step(g.y, 5.6)).mul(step(2.5, g.y));
+    return vec4(inHaze(shade(mix(mix(ink(0xa85a3a).mul(planks), ink(0x3a2450), hoop), ink(0x4a7f9c), step(5.72, g.y)), n, p, sunlight(p, n)), p), 1);
   })();
   return mesh(instanced(shape, { aAt: [4, pack(list, (t) => [t.x, t.y, t.z, t.s])] }), material);
 }
 
-/** Autumn trees: a trunk with branches and a few hundred leaf clusters, swaying in the wind. */
+/** Autumn trees: a branching trunk and clumps of big painted leaves, lit as round masses. */
 function trees({ trees: list }) {
-  const rnd = random(5), leaves = [];
-  for (let i = 0; i < 520; i++) {
-    const r = Math.cbrt(rnd()) , a = rnd() * 6.283, h = rnd() * 2 - 1, k = Math.sqrt(1 - h * h) * r, s = 0.2 + rnd() * 0.24;
-    leaves.push(new PlaneGeometry(s, s * 0.8).rotateX(rnd() * 6).rotateY(rnd() * 6).translate(Math.cos(a) * k * 2.1, 5.2 + h * r * 2.4, Math.sin(a) * k * 2.1));
+  const rnd = random(5), leaves = [], clumps = Array.from({ length: 9 }, (_, i) => { const a = i * 2.4, r = i ? 1.35 : 0; return [Math.cos(a) * r, 4.9 + (i % 3) * 0.75, Math.sin(a) * r, 1.05 + rnd() * 0.35]; });
+  for (const [cx, cy, cz, cr] of clumps) for (let i = 0; i < 34; i++) {
+    const a = rnd() * 6.283, h = rnd() * 2 - 1, k = Math.sqrt(1 - h * h), n = [Math.cos(a) * k, h, Math.sin(a) * k], s = 0.4 + rnd() * 0.42;
+    const g = new BufferGeometry().setAttribute('position', new BufferAttribute(new Float32Array([-0.5, 0, 0, 0, -0.32, 0, 0.55, 0.06, 0, -0.5, 0, 0, 0.55, 0.06, 0, 0.02, 0.38, 0]), 3)).scale(s, s, s).rotateX(rnd() * 6).rotateY(rnd() * 6).translate(cx + n[0] * cr, cy + n[1] * cr, cz + n[2] * cr);
+    leaves.push(g.setAttribute('normal', new BufferAttribute(new Float32Array(Array.from({ length: 6 }, () => [n[0] * 0.7 + cx * 0.35, n[1] * 0.7 + (cy - 5.4) * 0.35, n[2] * 0.7 + cz * 0.35]).flat()), 3)));
   }
-  const wood = [new CylinderGeometry(0.09, 0.17, 4.4, 7).translate(0, 2.2, 0)];
-  for (let i = 0; i < 5; i++) wood.push(new CylinderGeometry(0.03, 0.07, 2.4, 5).translate(0, 1.2, 0).rotateZ(0.65).rotateY(i * 1.26).translate(0, 2.9 + i * 0.25, 0));
+  const plain = (g) => { const out = g.toNonIndexed(); out.deleteAttribute('uv'); return out; }, wood = [plain(new CylinderGeometry(0.1, 0.2, 4.4, 7).translate(0, 2.2, 0))];
+  for (let i = 0; i < 5; i++) wood.push(plain(new CylinderGeometry(0.04, 0.08, 2.4, 5).translate(0, 1.2, 0).rotateZ(0.65).rotateY(i * 1.26).translate(0, 2.9 + i * 0.25, 0)));
   const tag = (g, v) => g.setAttribute('part', new BufferAttribute(new Float32Array(g.attributes.position.count).fill(v), 1));
-  const shape = mergeGeometries([...wood.map((g) => tag(g, 0)), ...leaves.map((g) => tag(g, 1))]);
-  const material = new MeshBasicNodeMaterial({ side: DoubleSide }), at = attribute('aAt', 'vec4'), leaf = varying(attribute('part', 'float')), hue = varying(at.w.fract());
-  const g = positionGeometry, sway = sin(clock.mul(1.7).add(at.x).add(g.y)).mul(0.035).mul(max(g.y.sub(2), 0));
-  material.positionNode = g.add(vec3(sway, 0, sway.mul(0.6))).mul(floor(at.w).div(100)).add(vec3(at.x, GROUND + CURB, at.z.mul(1)));
+  const shape = mergeGeometries([...wood.map((g) => tag(g, 0)), ...leaves.map((g, i) => tag(g, 1 + (i % 17) / 20))]);
+  const material = new MeshBasicNodeMaterial({ side: DoubleSide }), at = attribute('aAt', 'vec4'), part = varying(attribute('part', 'float')), hue = varying(fract(at.w));
+  const g = positionGeometry, sway = sin(clock.mul(1.7).add(at.x).add(g.y)).mul(0.04).mul(max(g.y.sub(2), 0));
+  material.positionNode = g.add(vec3(sway, 0, sway.mul(0.6))).mul(floor(at.w).div(100)).add(vec3(at.x, GROUND + CURB, at.z));
   material.colorNode = Fn(() => {
-    const p = positionWorld, k = hash(floor(varying(positionGeometry.x.add(positionGeometry.z)).mul(5)).add(floor(varying(positionGeometry.y).mul(4)).mul(17)));
-    const albedo = mix(vec3(0.05, 0.035, 0.025), mix(vec3(0.5, 0.25, 0.035), vec3(0.24, 0.22, 0.045), hue.mul(0.8)).mul(k.mul(0.9).add(0.2)), leaf);
-    const inner = smoothstep(3, 7, varying(positionGeometry.y)).mul(0.6).add(0.4);
-    return vec4(inHaze(shade(albedo, vec3(0, 1, 0), 0.0, inner).add(albedo.mul(lampPool(p).mul(0.9).add(vec3(0.05, 0.04, 0.025))).mul(inner)), p), 1);
+    const p = positionWorld, leaf = step(0.5, part), k = fract(part), n = normalize(varying(normalGeometry));
+    const paint = select(hue.lessThan(0.42), mix(ink(0xff7a1c), ink(0xffb52a), k), select(hue.lessThan(0.75), mix(ink(0xe8322c), ink(0xff6a3a), k), mix(ink(0xf0a81e), ink(0xffd84a), k)));
+    const albedo = mix(ink(0x5a3148), paint, leaf), body = shade(albedo, n, p, sunlight(p, vec3(0, 1, 0)).mul(smoothstep(-0.25, 0.1, dot(n, vec3(0.45, 0.5, 0.74)))));
+    return vec4(inHaze(body.add(albedo.mul(leaf).mul(lampPool(p).mul(0.4).add(0.16))), p), 1);
   })();
   return mesh(instanced(shape, { aAt: [4, pack(list, (t) => [t.x, 0, t.z, Math.round(t.s * 100) + t.hue * 0.99])] }), material);
 }
 
-/** Wet asphalt with markings; the quay walls are the sides of the same boxes. */
+/** Asphalt with markings and raised pavements; the quay walls are the sides of the same boxes. */
 function streets(layout) {
-  const ground = [CITY, FAR].map((a) => [a.x0 - 60, -12, a.z0 - 60, a.x1 + 60, GROUND, a.z1 + (a === FAR ? 60 : 0), 0]);
-  const list = [...ground, ...layout.blocks.map((b) => [b.x0, GROUND, b.z0, b.x1, GROUND + CURB, b.z1, 1])];
+  const list = [[-3000, -12, -3300, 3000, GROUND, SHORE, 0], [-3000, -12, FAR_SHORE, 3000, GROUND, 3000, 0], ...layout.blocks.map((b) => [b.x0, GROUND, b.z0, b.x1, GROUND + CURB, b.z1, 1])];
   const g = instanced(unitBox, { aMin: [4, pack(list, (b) => [b[0], b[1], b[2], b[6]])], aSize: [3, pack(list, (b) => [b[3] - b[0], b[4] - b[1], b[5] - b[2]])] });
   const material = new MeshBasicNodeMaterial(), paved = varying(attribute('aMin', 'vec4').w);
   material.positionNode = positionGeometry.mul(attribute('aSize', 'vec3')).add(attribute('aMin', 'vec4').xyz);
   material.colorNode = Fn(() => {
-    const p = positionWorld, n = varying(normalGeometry), up = step(0.5, n.y), view = normalize(p.sub(cameraPosition));
+    const p = positionWorld, n = varying(normalGeometry), up = step(0.5, n.y);
     const x = mod(p.x.add(50), 100).sub(50), z = mod(p.z.sub(64 - 40), 80).sub(40), ax = abs(x), az = abs(z), w = fwidth(p.xz).add(0.02);
-    const line = (d, half, e) => smoothstep(half + 0.02, half - 0.02, d).mul(smoothstep(0.6, 0.1, e));
+    const line = (d, half, e) => smoothstep(half + 0.04, half - 0.02, d).mul(smoothstep(0.9, 0.15, e));
     const avenue = step(ax, 8).mul(step(6, az)), cross = step(az, 6).mul(step(8, ax));
-    const paint = max(
-      avenue.mul(max(line(abs(ax.sub(0.18)), 0.07, w.x), line(abs(ax.sub(3.9)), 0.07, w.x).mul(step(0.55, fract(p.z.div(7)))))),
-      max(cross.mul(line(az, 0.08, w.y)), step(ax, 7.4).mul(line(abs(az.sub(8.6)), 1.5, w.y)).mul(step(0.5, fract(p.x.div(1.1))))),
-    );
-    const road = texture(asphalt, p.xz.div(5)).rgb.mul(0.55), slab = lum(texture(concrete, p.xz.div(5)).rgb).mul(vec3(1.25, 1.2, 1.15)).mul(smoothstep(0.0, 0.03, abs(fract(p.x.div(1.5)).sub(0.5)).mul(-1).add(0.5)).mul(0.4).add(0.6));
-    const albedo = mix(mix(road, vec3(0.5, 0.48, 0.42), paint.mul(0.8)), slab, paved).mul(mix(float(0.55), 1, up));
-    const bump = texture(asphaltN, p.xz.div(5)).xy.sub(0.5), puddle = smoothstep(0.35, 0.7, sin(p.x.mul(0.31).add(sin(p.z.mul(0.17)))).mul(sin(p.z.mul(0.23).add(p.x.mul(0.05)))).mul(0.5).add(0.5));
-    const rough = mix(float(0.55), 0.04, puddle), wetN = normalize(vec3(bump.x.mul(rough), 1, bump.y.mul(rough))), r = reflect(view, wetN);
-    const fres = pow(float(1).sub(clamp(dot(view.negate(), wetN), 0, 1)), 4).mul(0.8).add(0.04).mul(mix(float(0.5), 1.3, puddle)).mul(up);
-    const pool = lampPool(p), wet = softSky(vec3(r.x, abs(r.y), r.z)).add(pool.mul(0.5)).mul(fres);
-    return vec4(inHaze(shade(albedo, n, 0, float(0.2)).add(albedo.mul(pool)).add(wet), p), 1);
+    const zebra = max(step(ax, 7.4).mul(line(abs(az.sub(8.8)), 1.7, w.y)).mul(step(0.45, fract(p.x.div(1.2)))), step(az, 5.4).mul(line(abs(ax.sub(10.8)), 1.7, w.x)).mul(step(0.45, fract(p.z.div(1.2)))));
+    const paint = max(max(avenue.mul(max(line(abs(ax.sub(0.2)), 0.09, w.x), line(abs(ax.sub(3.9)), 0.09, w.x).mul(step(0.55, fract(p.z.div(7)))))), cross.mul(line(az, 0.1, w.y))), zebra);
+    const slab = max(step(fract(p.x.div(1.5)), 0.04), step(fract(p.z.div(1.5)), 0.04)).mul(smoothstep(0.3, 0.05, w.x)).mul(-0.2).add(1);
+    const patch = step(0.86, hash(dot(floor(vec2(p.x.div(4), p.z.div(9))), vec2(3.1, 77.7)))).mul(0.18), road = ink(0x4a4f8c).mul(float(1).sub(patch));
+    const albedo = mix(mix(road, ink(0xf0e4f4), paint.mul(0.9)), ink(0x9a86b4).mul(slab), paved).mul(mix(float(0.6), 1, up)), lit = sunlight(p, n);
+    return vec4(inHaze(shade(albedo, n, p, lit).add(albedo.mul(lampPool(p))), p), 1);
   })();
   return mesh(g, material);
 }
@@ -230,7 +153,7 @@ function traffic(layout) {
     flat.deleteAttribute('uv');
     return flat.setAttribute('part', new BufferAttribute(new Float32Array(flat.attributes.position.count).fill(part), 1));
   });
-  const data = { aCar: [4, pack(list, (c) => c)], aTint: [3, pack(list, () => { const v = rnd(); return v < 0.18 ? [0.62, 0.36, 0.03] : v < 0.5 ? [0.03, 0.03, 0.035] : v < 0.75 ? [0.4, 0.41, 0.43] : [[0.25, 0.03, 0.03], [0.03, 0.06, 0.2]][v < 0.88 ? 0 : 1]; })] };
+  const data = { aCar: [4, pack(list, (c) => c)], aTint: [3, pack(list, () => { const v = rnd(); return v < 0.34 ? [0.95, 0.52, 0.03] : v < 0.5 ? [0.05, 0.05, 0.16] : v < 0.7 ? [0.6, 0.55, 0.72] : v < 0.86 ? [0.62, 0.05, 0.09] : [0.05, 0.3, 0.55]; })] };
   const car = attribute('aCar', 'vec4'), kind = car.x, dir = car.w, local = positionGeometry;
   const g0 = layout.bridges[0], span = (g0.end - g0.mid) * 2;
   const place = Fn(() => {
@@ -246,33 +169,54 @@ function traffic(layout) {
   const body = new MeshBasicNodeMaterial();
   body.positionNode = place();
   body.colorNode = Fn(() => {
-    const p = positionWorld, is = (k) => step(abs(part.sub(k)), 0.4), albedo = mix(varying(attribute('aTint', 'vec3')), vec3(0.01), max(is(1), is(4)));
-    const lights = vec3(1, 0.93, 0.8).mul(is(2)).mul(9).add(vec3(1, 0.035, 0.02).mul(is(3)).mul(5));
-    return vec4(inHaze(shade(albedo, n, max(is(1), is(0).mul(0.7)), float(0.7)).add(albedo.mul(lampPool(p))).add(lights), p), 1);
+    const p = positionWorld, is = (k) => step(abs(part.sub(k)), 0.4), albedo = mix(varying(attribute('aTint', 'vec3')), mix(ink(0x24306c), ink(0x120e24), is(4)), max(is(1), is(4)));
+    const lights = ink(0xfff0c8, 5).mul(is(2)).add(ink(0xff2a48, 3.6).mul(is(3)));
+    return vec4(inHaze(shade(albedo, n, p, sunlight(p, n)).add(albedo.mul(0.12)).add(ink(0x9ab0ff).mul(is(1)).mul(0.16)).add(lights), p), 1);
   })();
   const beam = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false });
   beam.blending = 2;
   beam.positionNode = place();
   const lp = varying(positionGeometry);
-  beam.colorNode = vec4(vec3(1, 0.86, 0.66).mul(smoothstep(2.2, 0.2, abs(lp.x))).mul(smoothstep(18, 4, lp.z)).mul(smoothstep(2.5, 4.5, lp.z)).mul(0.16), 1);
+  beam.colorNode = vec4(ink(0xffd8a0).mul(smoothstep(2.2, 0.2, abs(lp.x))).mul(smoothstep(18, 4, lp.z)).mul(smoothstep(2.5, 4.5, lp.z)).mul(0.2), 1);
   return [mesh(instanced(mergeGeometries(parts.slice(0, -1)), data), body), mesh(instanced(parts.at(-1), data), beam)];
 }
 
-/** Small craft and buoys on the river: dark sails against the glitter, as in the reference. */
-function boats({ boats: list }) {
-  const sail = new BufferGeometry().setAttribute('position', new BufferAttribute(new Float32Array([0, 1.2, -1.6, 0, 1.2, 1.9, 0, 9, -0.9]), 3));
-  sail.computeVertexNormals();
-  const hull = new IcosahedronGeometry(1, 2).scale(1.1, 0.8, 3.6).translate(0, 0.35, 0);
-  hull.deleteAttribute('uv');
-  const shape = mergeGeometries([sail, hull, new BoxGeometry(0.1, 9, 0.1).toNonIndexed().translate(0, 4.6, -0.95).deleteAttribute('uv')]);
-  const at = attribute('aAt', 'vec4'), material = new MeshBasicNodeMaterial({ side: DoubleSide });
-  const heel = sin(clock.mul(0.9).add(at.x)).mul(0.09), g = positionGeometry.mul(at.z), tilted = vec3(g.x.add(g.y.mul(heel)), g.y.add(sin(clock.add(at.y)).mul(0.2)), g.z);
-  material.positionNode = vec3(tilted.x.mul(cos(at.w)).add(tilted.z.mul(sin(at.w))).add(at.x), tilted.y, tilted.z.mul(cos(at.w)).sub(tilted.x.mul(sin(at.w))).add(at.y));
-  material.colorNode = vec4(inHaze(vec3(0.006, 0.009, 0.018), positionWorld), 1);
-  return mesh(instanced(shape, { aAt: [4, pack(list, (b) => [b.x, b.z, b.s, b.r])] }), material);
+/** Commuter trains on the viaduct, running both ways. */
+function trains() {
+  const list = [-1, 1].flatMap((dir) => [0, 1].flatMap((k) => Array.from({ length: 6 }, (_, i) => [dir, k * 1000 + i * 17.4, i === 0 ? 1 : i === 5 ? 2 : 0]))), material = new MeshBasicNodeMaterial(), at = attribute('aAt', 'vec3');
+  const span = CITY.x1 - CITY.x0, x = mod(at.y.negate().add(clock.mul(24)), span).add(CITY.x0).mul(at.x), g = positionGeometry.sub(vec3(0.5, 0, 0.5)).mul(vec3(17, 3.3, 2.7));
+  material.positionNode = vec3(x.add(g.x.mul(at.x)), g.y.add(RAIL.y + 0.5), g.z.add(at.x.mul(1.9)).add(RAIL.z));
+  const local = varying(positionGeometry), dir = varying(at.x), end = varying(at.z);
+  material.colorNode = Fn(() => {
+    const p = positionWorld, n = varying(normalGeometry.mul(vec3(at.x, 1, 1))), v = local.y.mul(3.3), u = local.x.mul(17), side = step(0.5, abs(n.z)), window = step(1.4, v).mul(step(v, 2.5)).mul(step(0.18, fract(u.div(1.9)))).mul(side), stripe = step(abs(v.sub(0.95)), 0.16).mul(step(abs(n.y), 0.5));
+    const body = shade(mix(ink(0xc9c4e8), ink(0xff5a3c), stripe), n, p, sunlight(p, n)), front = step(0.5, abs(n.x)), nose = front.mul(select(n.x.mul(dir).greaterThan(0), end.sub(1).abs().lessThan(0.5), end.sub(2).abs().lessThan(0.5)).select(1, 0));
+    const lamp = nose.mul(step(abs(abs(local.z.sub(0.5)).sub(0.32)), 0.08)).mul(step(abs(v.sub(0.6)), 0.2)).mul(select(n.x.mul(dir).greaterThan(0), ink(0xfff0c0, 8), ink(0xff2a40, 5)));
+    return vec4(inHaze(mix(body, ink(0xffcf7a, 1.5), window).add(lamp), p), 1);
+  })();
+  return mesh(instanced(unitBox, { aAt: [3, pack(list, (c) => c)] }), material);
 }
 
-/** @returns {Group} the whole metropolis for a layout from `buildLayout()` */
+/** Sailing ships and barges on the river. */
+function boats({ boats: list }) {
+  const colored = (g, part) => { const out = g.index ? g.toNonIndexed() : g; out.deleteAttribute('uv'); out.computeVertexNormals(); return out.setAttribute('part', new BufferAttribute(new Float32Array(out.attributes.position.count).fill(part), 1)); };
+  const hull = (l, w, h) => new ExtrudeGeometry(new Shape([[-w, l * 0.35], [0, l * 0.5], [w, l * 0.35], [w * 0.85, -l * 0.5], [-w * 0.85, -l * 0.5]].map(([x, y]) => ({ x, y }))), { depth: h, bevelEnabled: false }).rotateX(-Math.PI / 2).scale(1, 1, -1);
+  const sail = (z, y0, w, h) => new BufferGeometry().setAttribute('position', new BufferAttribute(new Float32Array([-w / 2, y0, z, w / 2, y0, z, w * 0.42, y0 + h, z + 0.5, -w / 2, y0, z, w * 0.42, y0 + h, z + 0.5, -w * 0.42, y0 + h, z + 0.5]), 3));
+  const ship = [colored(hull(26, 3.2, 2.8), 0), ...[-7, 1, 8].flatMap((z, i) => [colored(new BoxGeometry(0.35, 21 - i, 0.35).translate(0, 11, z), 0), colored(sail(z + 0.3, 5, 9, 5.5), 1), colored(sail(z + 0.3, 11, 7.4, 4.6), 1), colored(sail(z + 0.3, 16, 5.2, 3), 1)])];
+  const barge = [colored(hull(22, 3.4, 1.8), 2), colored(new BoxGeometry(4, 2.6, 5).translate(0, 3, -6), 1), colored(new BoxGeometry(2.8, 1.8, 3).translate(0, 5.2, -6), 1), colored(new CylinderGeometry(0.5, 0.6, 2, 10).translate(0, 7, -7), 2)];
+  return [ship, barge].map((parts, kind) => {
+    const at = attribute('aAt', 'vec4'), material = new MeshBasicNodeMaterial({ side: DoubleSide }), heel = sin(clock.mul(0.9).add(at.x)).mul(0.05), g = positionGeometry.mul(at.z), tilted = vec3(g.x.add(g.y.mul(heel)), g.y.add(sin(clock.add(at.y)).mul(0.2)).sub(0.4), g.z);
+    const spin = (v) => vec3(v.x.mul(cos(at.w)).add(v.z.mul(sin(at.w))), v.y, v.z.mul(cos(at.w)).sub(v.x.mul(sin(at.w)))), part = varying(attribute('part', 'float')), normal = varying(spin(normalGeometry));
+    material.positionNode = spin(tilted).add(vec3(at.x, 0, at.y));
+    material.colorNode = Fn(() => {
+      const p = positionWorld, n = normalize(normal), albedo = select(part.lessThan(0.5), ink(0x5c2f4a), select(part.lessThan(1.5), ink(0xf6e2d4), ink(0xb0405c)));
+      return vec4(inHaze(shade(albedo, n, p, sunlight(p, n).max(step(0.5, part).mul(step(part, 1.5)).mul(0.45))), p), 1);
+    })();
+    return mesh(instanced(mergeGeometries(parts), { aAt: [4, pack(list.filter((b) => b.kind === kind), (b) => [b.x, b.z, b.s, b.r])] }), material);
+  });
+}
+
+/** @returns {{group: Group, casters: import('three').Mesh[]}} the metropolis and the parts of it that throw shadows */
 export function buildCity(layout) {
-  return new Group().add(buildings(layout), props(layout), tanks(layout), trees(layout), streets(layout), ...traffic(layout), boats(layout));
+  const casters = [...buildings(layout), ...pieces(layout), tanks(layout), trees(layout)];
+  return { group: new Group().add(...casters, streets(layout), buildSigns(layout.signs), ...traffic(layout), trains(), ...boats(layout)), casters };
 }

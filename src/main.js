@@ -1,21 +1,21 @@
 /**
  * ВАНТ: entry point. Builds the scene, runs physics at a fixed 120 Hz and renders interpolated frames.
  *
- * URL switches: `?q=low` skips the river mirror and motion blur; `?bench` flies a fixed route for 30 s and
+ * URL switches: `?q=low` skips the brush filter and motion blur and halves the shadow maps; `?bench` flies a fixed route for 30 s and
  * reports frame times; `?capture` stops the clock and exposes `vant.advance(dt)` for frame-exact recording.
  */
-import { BackSide, DirectionalLight, HemisphereLight, Mesh, MeshBasicNodeMaterial, PerspectiveCamera, Scene, SphereGeometry, Vector3, WebGPURenderer, ACESFilmicToneMapping } from 'three/webgpu';
+import { BackSide, Mesh, MeshBasicNodeMaterial, PerspectiveCamera, Scene, SphereGeometry, Vector3, WebGPURenderer } from 'three/webgpu';
 import { cameraPosition, normalize, positionWorld } from 'three/tsl';
 import { Audio } from './audio.js';
 import { ChaseCamera } from './camera.js';
 import { Hero } from './hero/hero.js';
 import { Input } from './input.js';
-import { buildBridge, bridgeLamps } from './render/bridge.js';
+import { buildBridge } from './render/bridge.js';
 import { buildCity } from './render/city.js';
-import { PLANET, clock, sky } from './render/env.js';
-import { buildGlints } from './render/glints.js';
+import { clock, heroAt, sky } from './render/env.js';
 import { Post } from './render/post.js';
 import { RopeView } from './render/ropeView.js';
+import { Shadows } from './render/shadows.js';
 import { buildWater } from './render/water.js';
 import { findAnchor } from './sim/anchor.js';
 import { Autopilot } from './sim/autopilot.js';
@@ -27,16 +27,14 @@ const query = new URLSearchParams(location.search), low = query.get('q') === 'lo
 const $ = (id) => document.getElementById(id);
 const at = (x, z) => new Vector3(x, 0, z);
 const DEMO = { start: new Vector3(24, 60, 640), route: [at(24, 640), at(24, 300), at(24, -56), at(100, -56), at(100, -896), at(300, -896), at(300, -96), at(24, -96)] };
-/** The run starts on the parapet of the far tower, city and planet ahead. */
+/** The run starts on the parapet of the far tower, city ahead. */
 const SPAWN = new Vector3(16.5, 98.96, 529);
 
 async function start() {
   const renderer = new WebGPURenderer({ antialias: false, powerPreference: 'high-performance' });
   await renderer.init();
-  renderer.toneMapping = ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.35;
   document.body.prepend(renderer.domElement);
-  const canvas = renderer.domElement, scene = new Scene(), camera = new PerspectiveCamera(64, 1, 0.12, 6000);
+  const canvas = renderer.domElement, shadows = new Shadows(renderer, low ? 2048 : 4096), scene = new Scene(), camera = new PerspectiveCamera(64, 1, 0.12, 6000);
 
   const layout = buildLayout(), world = new World();
   addColliders(world, layout);
@@ -45,11 +43,12 @@ async function start() {
   const dome = new Mesh(new SphereGeometry(4000, 48, 24), skyMaterial);
   dome.frustumCulled = false;
   dome.renderOrder = -1;
-  const moon = new DirectionalLight(0x6f8fe0, 1.5), hero = await Hero.load(), rope = new RopeView();
-  moon.position.copy(PLANET);
-  const beacons = layout.masts.filter((m) => m.light).map((m) => ({ p: [m.x, m.y + m.h + 0.5, m.z], color: m.beacon ? [0.75, 0.85, 1] : [1, 0.1, 0.05], size: m.beacon ? 1.6 : 0.5, streak: 0.2 }));
-  scene.add(dome, moon, new HemisphereLight(0x46609f, 0x1a1512, 1), hero.group, hero.sash.mesh, rope.mesh, buildCity(layout), ...layout.bridges.map(buildBridge), buildWater({ mirror: !low }), buildGlints([...layout.bridges.flatMap(bridgeLamps), ...beacons]));
-  const post = new Post(renderer, scene, camera, { blur: !low });
+  const hero = await Hero.load(), rope = new RopeView(), city = buildCity(layout), bridges = layout.bridges.map(buildBridge);
+  scene.add(dome, hero.group, hero.sash.mesh, rope.mesh, city.group, ...bridges, buildWater());
+  scene.updateMatrixWorld();
+  shadows.add(...city.casters);
+  for (const b of bridges) b.traverse((o) => o.isMesh && shadows.add(o));
+  const post = new Post(renderer, scene, camera, { rich: !low });
 
   const input = new Input(canvas), audio = new Audio(), chase = new ChaseCamera(camera, world);
   let player, bot, playing = false, scale = 1;
@@ -107,8 +106,11 @@ async function start() {
     chase.update(player, pos, dt);
     rope.update(player, hero.grip, camera);
     dome.position.copy(camera.position);
+    heroAt.value.copy(pos);
+    shadows.update(pos);
     post.focus.value = chase.distance;
     post.shutter.value = Math.min(1, 0.011 / Math.max(dt, 1e-3));
+    post.rush.value = Math.min(1, Math.max(0, (player.speed - 14) / 32));
     audio.update(playing ? player.speed : 0);
     hint(dt);
     $('speed').textContent = Math.round(player.speed * 3.6);
@@ -167,6 +169,6 @@ async function start() {
 start().catch((e) => {
   console.error(e);
   $('play').textContent = 'Не запустилось';
-  $('error').textContent = `Нужен браузер с WebGPU, например свежий Chrome или Edge. ${e.message}`;
+  $('error').textContent = `Нужен браузер с WebGPU или WebGL 2 и включённым аппаратным ускорением. ${e.message}`;
   $('error').hidden = false;
 });

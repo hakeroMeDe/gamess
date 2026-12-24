@@ -1,110 +1,119 @@
 /**
- * Light and air shared by every material: the night sky with its planet, haze, street-lamp pools and
- * `shade()`, the diffuse + sky-reflection model used by the city, bridges and streets.
+ * Light and air shared by every material: the painted sunset sky, hard sun shadows, haze and `shade()`,
+ * the two-tone comic lighting model.
  *
- * All colours are linear. `clock` is the shader time in seconds, driven by the main loop.
+ * All colours are linear. `clock` is the shader time in seconds, driven by the main loop. The sun hangs low
+ * over the river, so flying towards the city shows lit facades and flying back shows the sunset.
  */
-import { Color, SRGBColorSpace, TextureLoader, RepeatWrapping, Vector3 } from 'three/webgpu';
+import { Color, RepeatWrapping, TextureLoader, Vector3 } from 'three/webgpu';
 import {
-  Fn, abs, acos, atan, asin, cameraPosition, clamp, cos, dot, exp, float, fract, hash, length, max, min, mix, mod, normalize, positionWorld, pow, reflect,
-  select, sin, smoothstep, step, texture, uniform, vec2, vec3,
+  Fn, abs, cameraPosition, clamp, cos, dot, exp, float, length, max, min, mix, mod, normalize, pow, select, sin, smoothstep, step, texture, uniform, vec2, vec3,
 } from 'three/tsl';
 
 export const clock = uniform(0);
+/** Hero position, for his own shadow on walls and roofs. */
+export const heroAt = uniform(new Vector3(0, -1e3, 0));
 
-const AZ = 0.6, EL = 0.3;
-/** Direction to the planet; it is also the key light of the whole scene. */
-export const PLANET = new Vector3(-Math.sin(AZ) * Math.cos(EL), Math.sin(EL), -Math.cos(AZ) * Math.cos(EL));
-const RADIUS = 0.47;
-export const MOONLIGHT = new Color(0.16, 0.23, 0.5);
-export const LAMP = new Color(1, 0.56, 0.24);
+const AZ = 0.5, EL = 0.36;
+export const SUN = new Vector3(Math.sin(AZ) * Math.cos(EL), Math.sin(EL), Math.cos(AZ) * Math.cos(EL));
+export const sun = vec3(SUN.x, SUN.y, SUN.z);
+
+/** sRGB hex as a shader constant, optionally scaled. */
+export const ink = (hex, k = 1) => { const c = new Color(hex); return vec3(c.r * k, c.g * k, c.b * k); };
+export const lum = (c) => dot(c, vec3(0.3, 0.55, 0.15));
 
 const loader = new TextureLoader();
-
-/** Loads a repeating texture from `public/tex`. */
-export function load(name, srgb = true) {
+const load = (name) => {
   const t = loader.load(`tex/${name}.webp`);
   t.wrapS = t.wrapT = RepeatWrapping;
   t.anisotropy = 8;
-  if (srgb) t.colorSpace = SRGBColorSpace;
   return t;
-}
+};
+/** Gouache strokes, soft blotches and dry-brush grain; see tools/paint_textures.py. */
+export const brush = load('brush');
+const clouds = load('clouds');
 
-const planet = vec3(PLANET);
+/** Two-channel rotation helper for scrolling and tiled lookups. */
+export const turn = (v, a) => vec2(v.x.mul(cos(a)).sub(v.y.mul(sin(a))), v.x.mul(sin(a)).add(v.y.mul(cos(a))));
 
-/** Sky without the planet: teal-black overhead, periwinkle haze towards the light. */
+/** Sky without clouds: ultramarine overhead, magenta band, peach around the sun. */
 export const atmosphere = Fn(([dir]) => {
-  const h = max(dir.y, 0), c = dot(dir, planet), toward = clamp(c.mul(0.5).add(0.5), 0, 1);
-  const horizon = mix(vec3(0.004, 0.011, 0.026), vec3(0.036, 0.05, 0.15), pow(toward, 5));
-  const zenith = mix(vec3(0.0012, 0.0042, 0.0125), vec3(0.006, 0.015, 0.05), pow(toward, 4));
-  const rim = exp(max(acos(clamp(c, -1, 1)).sub(RADIUS), 0).mul(-4.2)).mul(vec3(0.03, 0.055, 0.17));
-  const city = exp(h.mul(-13)).mul(vec3(0.016, 0.009, 0.02));
-  return mix(zenith, horizon, exp(h.mul(-3.4))).add(rim.mul(0.8)).add(city);
+  const h = clamp(dir.y, 0, 1), c = dot(dir, sun), flat = clamp(dot(normalize(vec3(dir.x, 0.0001, dir.z)), normalize(vec3(SUN.x, 0, SUN.z))).mul(0.5).add(0.5), 0, 1);
+  const horizon = mix(ink(0x8f63c8), mix(ink(0xe070ac), ink(0xffa06a, 1.25), pow(flat, 6)), pow(flat, 1.6));
+  const middle = mix(ink(0x4a46c0), ink(0x9a48b8), pow(flat, 1.5)), zenith = mix(ink(0x1236b4), ink(0x2a2f9c), flat);
+  const base = mix(mix(horizon, middle, smoothstep(0.02, 0.26, h)), zenith, smoothstep(0.2, 0.62, h));
+  return base.add(ink(0xffc07a).mul(pow(max(c, 0), 22).mul(0.55))).add(ink(0xfff0c8).mul(pow(max(c, 0), 260).mul(1.6)));
 });
 
-const earth = load('earth'), clouds = load('clouds', false);
+/** One deck of clouds projected onto a plane, so that bands converge at the horizon. */
+const deck = (dir, scale, drift) => texture(clouds, turn(dir.xz.div(max(dir.y, 0.012).add(0.1)), 0.5).mul(vec2(0.5, 1)).mul(scale).add(clock.mul(drift)));
 
-/** Full sky with the textured planet and stars. */
+/** Full sky with clouds and the sun disc. */
 export const sky = Fn(([dir]) => {
-  const base = atmosphere(dir).toVar();
-  const c = dot(dir, planet), cosR = Math.cos(RADIUS), sinR = Math.sin(RADIUS);
-  const cell = dir.mul(210), star = hash(dot(cell.floor(), vec3(1, 157, 113)));
-  const spark = smoothstep(0.32, 0.0, length(fract(cell).sub(0.5))).mul(step(0.9975, star)).mul(hash(star.mul(9e4)).mul(0.5));
-  base.addAssign(spark.mul(smoothstep(0.03, 0.35, dir.y)).mul(step(c, cosR)));
-
-  const t = c.sub(max(c.mul(c).sub(cosR * cosR), 0).sqrt());
-  const n = normalize(dir.mul(t).sub(planet)).toVar();
-  // Tilt the globe so that a continent and its coast face the river.
-  const a = 0.35, b = n.x.mul(Math.cos(a)).sub(n.y.mul(Math.sin(a))), y = n.x.mul(Math.sin(a)).add(n.y.mul(Math.cos(a)));
-  const uv = vec2(atan(n.z, b).div(Math.PI * 2).add(0.02), asin(clamp(y, -1, 1)).div(Math.PI).add(0.5));
-  const land = texture(earth, uv).level(0).rgb, cloud = texture(clouds, uv.add(vec2(clock.mul(0.00012), 0))).level(0).r;
-  const light = vec3(0.62, 0.52, 0.42), lambert = smoothstep(-0.55, 0.95, dot(n, normalize(light)));
-  const facing = max(dot(n, dir.negate()), 0), edge = pow(float(1).sub(facing), 3);
-  const surface = mix(land.mul(vec3(0.95, 0.8, 0.82)), vec3(0.62, 0.74, 0.95), cloud.mul(0.92)).mul(lambert.mul(0.62).add(0.045));
-  const air = vec3(0.08, 0.3, 0.95).mul(edge).mul(lambert.mul(1.1).add(0.05)).add(vec3(0.5, 0.72, 1).mul(pow(edge, 3)).mul(lambert).mul(0.9));
-  const disc = surface.mul(float(1).sub(edge.mul(0.55))).add(air);
-  // The lower limb sinks into the haze.
-  const clear = float(1).sub(exp(max(dir.y, 0).mul(-9)).mul(0.93));
-  const mask = smoothstep(cosR, cosR + 0.0012, c);
-  return mix(base, mix(base, disc, clear), mask);
+  const base = atmosphere(dir).toVar(), c = max(dot(dir, sun), 0), warm = pow(c, 2.2), low = smoothstep(0.0, 0.05, dir.y);
+  const a = deck(dir, 0.15, 0.0011), b = deck(dir, 0.27, 0.0019), thin = smoothstep(0.25, 0.6, b.b).mul(smoothstep(0.02, 0.14, dir.y));
+  const under = mix(ink(0x4a2f9a), ink(0x8c2f94), warm), body = mix(ink(0x7a48b8), ink(0xd8509c), warm), edge = mix(ink(0xd070c8), ink(0xff7a5c, 1.35), warm.mul(0.8).add(0.2));
+  const paint = (t) => mix(mix(under, body, smoothstep(0.35, 0.5, t.g)), edge, smoothstep(0.66, 0.78, t.g));
+  base.assign(mix(base, paint(b), smoothstep(0.3, 0.42, b.r).mul(low).mul(0.75)));
+  base.assign(mix(base, mix(ink(0xd84a8c), ink(0xff6a50, 1.4), warm), thin.mul(0.85)));
+  base.assign(mix(base, paint(a), smoothstep(0.22, 0.34, a.r).mul(low).mul(0.92)));
+  return base.add(ink(0xfff2d0, 7).mul(smoothstep(0.99935, 0.9996, dot(dir, sun)))).add(ink(0xffd9a0).mul(pow(c, 90).mul(0.9)));
 });
 
-/** Cheap stand-in for `sky()` in blurry reflections: the planet is a soft bright disc. */
-export const softSky = Fn(([dir]) => {
-  const c = dot(dir, planet), disc = smoothstep(Math.cos(RADIUS + 0.12), Math.cos(RADIUS - 0.2), c);
-  return atmosphere(dir).add(vec3(0.1, 0.15, 0.27).mul(disc).mul(smoothstep(0.0, 0.3, dir.y)));
-});
+/** Cheap stand-in for `sky()` in reflections. */
+export const softSky = Fn(([dir]) => atmosphere(dir).add(ink(0xffb890).mul(pow(max(dot(dir, sun), 0), 40)).mul(1.6)));
 
 /** Optical depth of the exponential height fog between the camera and the fragment. */
 export const haze = Fn(([p]) => {
-  const H = 95, d = p.sub(cameraPosition), y0 = max(cameraPosition.y, 0).div(H), y1 = max(p.y, 0).div(H), dy = y1.sub(y0);
+  const H = 130, d = p.sub(cameraPosition), y0 = max(cameraPosition.y, 0).div(H), y1 = max(p.y, 0).div(H), dy = y1.sub(y0);
   // (1 - exp(-dy)) / dy with its series near zero: the division blows up at the camera's own height.
-  const level = abs(dy).lessThan(1e-3), slope = exp(y0.negate()).mul(select(level, dy.mul(-0.5).add(1), exp(dy.negate()).oneMinus().div(select(level, 1, dy))));
-  return float(1).sub(exp(length(d).mul(slope).mul(-0.00165).sub(length(d).mul(0.00022))));
+  const level = abs(dy).lessThan(1e-3), slope = exp(y0.negate()).mul(select(level, dy.mul(-0.5).add(1), exp(dy.negate()).oneMinus().div(select(level, 1, dy)))), len = max(length(d).sub(130), 0);
+  return float(1).sub(exp(len.mul(slope).mul(-0.00098).sub(len.mul(0.00026))));
 });
 
-/** Blends a surface colour into the haze seen behind it. */
-export const inHaze = Fn(([color, p]) => mix(color, atmosphere(normalize(p.sub(cameraPosition)).mul(vec3(1, 0.6, 1))), haze(p)));
+/** Blends a surface colour into the coloured air in front of it. */
+export const inHaze = Fn(([color, p]) => {
+  const d = normalize(p.sub(cameraPosition)), air = atmosphere(normalize(vec3(d.x, max(d.y, 0).mul(0.5).add(0.03), d.z)));
+  // Air below the skyline is in shadow, so depths go violet rather than bright.
+  return mix(color, air.mul(mix(vec3(0.42, 0.4, 0.72), vec3(1), smoothstep(-0.3, 0.06, d.y))), haze(p));
+});
+
+/** Sun shadow lookup, installed by `Shadows` before any material compiles. */
+let shadowOf = () => float(1);
+export const useShadows = (f) => { shadowOf = f; };
+
+const heroShadow = Fn(([p]) => {
+  const d = p.sub(heroAt), along = dot(d, sun).negate(), off = d.add(sun.mul(along));
+  return float(1).sub(smoothstep(0.75, 0.55, length(off.mul(vec3(1, 0.7, 1)))).mul(step(0.6, along)).mul(smoothstep(60, 30, along)).mul(0.8));
+});
+
+/** 1 in sunlight, 0 in the shadow of the city. */
+export const sunlight = Fn(([p, n]) => shadowOf(p.add(n.mul(0.22))).mul(smoothstep(0.02, 0.1, dot(n, sun))).mul(heroShadow(p)));
+
+/** Colour of the light in the shadows, by facing: skylight on top, street glow from below. */
+export const ambient = Fn(([p, n]) => {
+  const side = mix(ink(0x4a55b8), ink(0x8a58ac), clamp(dot(n, vec3(0.75, 0, 0.66)).mul(0.5).add(0.5), 0, 1)), up = ink(0x8478d8);
+  const deep = smoothstep(2, 95, p.y), street = exp(max(p.y.sub(4), 0).div(-11));
+  return mix(side, up, max(n.y, 0)).mul(deep.mul(0.5).add(0.62)).add(mix(ink(0xff5aa0), ink(0x28a8ff), smoothstep(-0.4, 0.4, sin(p.x.mul(0.021).add(p.z.mul(0.013))))).mul(street).mul(0.16)).mul(0.92);
+});
+
+/**
+ * Matte surface in comic light: one hard step between sun and shadow, painted strokes inside each.
+ * @param albedo linear base colour  @param n world normal  @param p world position  @param lit 0..1 sunlight
+ */
+export const shade = Fn(([albedo, n, p, lit]) => {
+  const flat = abs(n), uv = select(flat.y.greaterThan(0.6), p.xz, select(flat.x.greaterThan(0.7), p.zy, p.xy)), far = length(p.sub(cameraPosition));
+  const near = texture(brush, uv.div(5)), wide = texture(brush, uv.div(37));
+  const strokes = near.r.sub(0.5).mul(smoothstep(110, 20, far)).mul(0.34).add(wide.r.sub(0.5).mul(0.3)).add(wide.g.sub(0.5).mul(0.5));
+  const facing = clamp(dot(n, sun), 0, 1), key = ink(0xffc2a0, 1.95).mul(smoothstep(0.15, 0.5, facing).mul(0.4).add(0.6)).mul(lit);
+  // Strokes also swing the hue: warm paint goes pinker, shadows go bluer.
+  const hue = vec3(1).add(vec3(0.5, -0.3, 0.55).mul(strokes));
+  return albedo.mul(ambient(p, n).add(key)).mul(strokes.add(1)).mul(hue);
+});
 
 /** Light of the street lamps, which stand on a regular grid along the avenues. */
 export const lampPool = Fn(([p]) => {
   const ax = abs(mod(p.x.add(50), 100).sub(50)).sub(7.6), z = mod(p.z.sub(70), 80), dz = min(min(abs(z.sub(13.6)), abs(z.sub(34))), abs(z.sub(54.4)));
   const dy = p.y.sub(10.5), d2 = ax.mul(ax).add(dz.mul(dz)).add(dy.mul(dy));
-  // Direct pools plus what the street as a whole bounces up the facades.
-  return vec3(...LAMP.toArray()).mul(float(1).div(d2.mul(0.06).add(1)).pow(2).mul(8).add(exp(p.y.sub(4).div(-15)).mul(0.055))).mul(step(p.z, 2).add(step(690, p.z)));
+  return ink(0xffb060).mul(float(1).div(d2.mul(0.06).add(1)).pow(2).mul(3)).mul(step(p.z, 2).add(step(690, p.z)));
 });
-
-/**
- * Opaque surface under the night sky.
- * @param albedo linear base colour  @param n world normal  @param gloss 0..1 mirror share  @param ao ambient occlusion
- */
-export const shade = Fn(([albedo, n, gloss, ao]) => {
-  const v = normalize(positionWorld.sub(cameraPosition)), r = reflect(v, n);
-  const key = max(dot(n, planet), 0).mul(ao).mul(vec3(...MOONLIGHT.toArray()));
-  const fill = mix(vec3(0.013, 0.015, 0.026), vec3(0.018, 0.027, 0.058), n.y.mul(0.5).add(0.5)).mul(ao.mul(0.75).add(0.25));
-  const fresnel = pow(float(1).sub(clamp(dot(v.negate(), n), 0, 1)), 5).mul(0.9).add(0.05);
-  return albedo.mul(key.add(fill)).add(softSky(vec3(r.x, abs(r.y), r.z)).mul(fresnel).mul(gloss).mul(ao));
-});
-
-/** Two-channel rotation helper for scrolling and tiled lookups. */
-export const turn = (v, a) => vec2(v.x.mul(cos(a)).sub(v.y.mul(sin(a))), v.x.mul(sin(a)).add(v.y.mul(cos(a))));

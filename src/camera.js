@@ -44,7 +44,7 @@ export class ChaseCamera {
 
     const fast = Math.min(1, Math.max(0, (speed - 9) / 42));
     this.#fov += (62 + 25 * fast - this.#fov) * damp(3, dt);
-    const want = 3.7 + 1.3 * fast;
+    const want = 3.3 + 0.9 * fast;
     // Slightly below the shoulder line: the horizon sits high and the hero against the sky.
     const eye = v.copy(this.#focus).addScaledVector(right, 0.28).setY(this.#focus.y + 0.62);
     dir.copy(this.look).negate();

@@ -1,6 +1,6 @@
-/** Draws the rope: a braided tube through the anchor, its bends and the hero's hand. */
+/** Draws the rope: a bright line through the anchor, its bends and the hero's hand. */
 import { BufferAttribute, BufferGeometry, DynamicDrawUsage, Mesh, MeshBasicNodeMaterial, Vector3 } from 'three/webgpu';
-import { positionWorld, sin, vec3 } from 'three/tsl';
+import { ink } from './env.js';
 
 const RINGS = 40, SIDES = 5;
 const u = new Vector3(), w = new Vector3(), d = new Vector3();
@@ -13,7 +13,7 @@ export class RopeView {
     this.position = new BufferAttribute(new Float32Array(RINGS * SIDES * 3), 3).setUsage(DynamicDrawUsage);
     for (let i = 0; i < RINGS - 1; i++) for (let k = 0; k < SIDES; k++) { const a = i * SIDES + k, b = i * SIDES + ((k + 1) % SIDES); index.push(a, b, a + SIDES, b, b + SIDES, a + SIDES); }
     const material = new MeshBasicNodeMaterial();
-    material.colorNode = vec3(0.34, 0.3, 0.28).mul(sin(positionWorld.x.add(positionWorld.y).add(positionWorld.z).mul(140)).mul(0.12).add(0.75)).add(vec3(0.03, 0.05, 0.1));
+    material.colorNode = ink(0xfff4e0, 1.5);
     this.mesh = new Mesh(g.setIndex(index).setAttribute('position', this.position), material);
     this.mesh.frustumCulled = false;
   }
@@ -36,7 +36,7 @@ export class RopeView {
       u.crossVectors(d, Math.abs(d.y) > 0.95 ? w.set(1, 0, 0) : w.set(0, 1, 0)).normalize();
       w.crossVectors(d, u);
       // Never thinner than about a pixel, so a distant anchor stays visible.
-      const r = Math.max(0.017, camera.position.distanceTo(p[i]) * 0.00075);
+      const r = Math.max(0.017, camera.position.distanceTo(p[i]) * 0.0011);
       for (let k = 0; k < SIDES; k++) { const a = (k / SIDES) * 6.2832, x = Math.cos(a) * r, y = Math.sin(a) * r; this.position.setXYZ(i * SIDES + k, p[i].x + u.x * x + w.x * y, p[i].y + u.y * x + w.y * y, p[i].z + u.z * x + w.z * y); }
     }
     this.position.needsUpdate = true;
