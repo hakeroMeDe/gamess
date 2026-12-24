@@ -1,0 +1,104 @@
+{
+  "skills": {
+    "threejs-3d-generator": {
+      "commit": "def2d5b2525bde4cfc1a4f4be33049f7a09c60c9",
+      "computedHash": "cdf6cc5aa3bfbf54a441df9813466bbb29581ed99bb8a6ae99c1a90012b1188d",
+      "installMode": "copy",
+      "skillPath": "skills/threejs-3d-generator/SKILL.md",
+      "source": "https://github-api-gateway.murmur.dev/majidmanzarpour/threejs-game-skills.git",
+      "sourceType": "git",
+      "sourceUrl": "https://github-api-gateway.murmur.dev/majidmanzarpour/threejs-game-skills.git"
+    },
+    "threejs-aaa-graphics-builder": {
+      "commit": "def2d5b2525bde4cfc1a4f4be33049f7a09c60c9",
+      "computedHash": "471efa220149fa2719a3507bfcad23c34e701cda81b68976385b818dd8cf42ad",
+      "installMode": "copy",
+      "skillPath": "skills/threejs-aaa-graphics-builder/SKILL.md",
+      "source": "https://github-api-gateway.murmur.dev/majidmanzarpour/threejs-game-skills.git",
+      "sourceType": "git",
+      "sourceUrl": "https://github-api-gateway.murmur.dev/majidmanzarpour/threejs-game-skills.git"
+    },
+    "threejs-aaa-vfx-builder": {
+      "commit": "def2d5b2525bde4cfc1a4f4be33049f7a09c60c9",
+      "computedHash": "89afcf01af98a7803155cede4fe3117aa9549f37b820e5f304f7436910fb6bd7",
+      "installMode": "copy",
+      "skillPath": "skills/threejs-aaa-vfx-builder/SKILL.md",
+      "source": "https://github-api-gateway.murmur.dev/majidmanzarpour/threejs-game-skills.git",
+      "sourceType": "git",
+      "sourceUrl": "https://github-api-gateway.murmur.dev/majidmanzarpour/threejs-game-skills.git"
+    },
+    "threejs-audio-generator": {
+      "commit": "def2d5b2525bde4cfc1a4f4be33049f7a09c60c9",
+      "computedHash": "62295ee8e5221510b01984d572c8e66553cc62c370da7f0c7730ef3b421d9668",
+      "installMode": "copy",
+      "skillPath": "skills/threejs-audio-generator/SKILL.md",
+      "source": "https://github-api-gateway.murmur.dev/majidmanzarpour/threejs-game-skills.git",
+      "sourceType": "git",
+      "sourceUrl": "https://github-api-gateway.murmur.dev/majidmanzarpour/threejs-game-skills.git"
+    },
+    "threejs-debug-profiler": {
+      "commit": "def2d5b2525bde4cfc1a4f4be33049f7a09c60c9",
+      "computedHash": "d863b17a70b0fe25a314b123439c854d4c6a0e8fdb2bfeb9a8e85dd4175f255a",
+      "installMode": "copy",
+      "skillPath": "skills/threejs-debug-profiler/SKILL.md",
+      "source": "https://github-api-gateway.murmur.dev/majidmanzarpour/threejs-game-skills.git",
+      "sourceType": "git",
+      "sourceUrl": "https://github-api-gateway.murmur.dev/majidmanzarpour/threejs-game-skills.git"
+    },
+    "threejs-game-director": {
+      "commit": "def2d5b2525bde4cfc1a4f4be33049f7a09c60c9",
+      "computedHash": "b34f0bd431c13a13744bf4bfa743064ad782608cc56a587e694b493a4040dc2b",
+      "installMode": "copy",
+      "skillPath": "skills/threejs-game-director/SKILL.md",
+      "source": "https://github-api-gateway.murmur.dev/majidmanzarpour/threejs-game-skills.git",
+      "sourceType": "git",
+      "sourceUrl": "https://github-api-gateway.murmur.dev/majidmanzarpour/threejs-game-skills.git"
+    },
+    "threejs-game-ui-designer": {
+      "commit": "def2d5b2525bde4cfc1a4f4be33049f7a09c60c9",
+      "computedHash": "23a738e4a17426f9010de7922b926403e3de3c85dbecd21068d6637e5c08548a",
+      "installMode": "copy",
+      "skillPath": "skills/threejs-game-ui-designer/SKILL.md",
+      "source": "https://github-api-gateway.murmur.dev/majidmanzarpour/threejs-game-skills.git",
+      "sourceType": "git",
+      "sourceUrl": "https://github-api-gateway.murmur.dev/majidmanzarpour/threejs-game-skills.git"
+    },
+    "threejs-gameplay-systems": {
+      "commit": "def2d5b2525bde4cfc1a4f4be33049f7a09c60c9",
+      "computedHash": "91af949e5146ae4d36f83cfe3ace62f189821c8efd4fbec083eae4df297fb203",
+      "installMode": "copy",
+      "skillPath": "skills/threejs-gameplay-systems/SKILL.md",
+      "source": "https://github-api-gateway.murmur.dev/majidmanzarpour/threejs-game-skills.git",
+      "sourceType": "git",
+      "sourceUrl": "https://github-api-gateway.murmur.dev/majidmanzarpour/threejs-game-skills.git"
+    },
+    "threejs-image-generator": {
+      "commit": "def2d5b2525bde4cfc1a4f4be33049f7a09c60c9",
+      "computedHash": "fe34ffbd6febb0d8aa3d5d709443df9201c30ffba4499b0cd5ea61c580c1d67f",
+      "installMode": "copy",
+      "skillPath": "skills/threejs-image-generator/SKILL.md",
+      "source": "https://github-api-gateway.murmur.dev/majidmanzarpour/threejs-game-skills.git",
+      "sourceType": "git",
+      "sourceUrl": "https://github-api-gateway.murmur.dev/majidmanzarpour/threejs-game-skills.git"
+    },
+    "threejs-qa-release": {
+      "commit": "def2d5b2525bde4cfc1a4f4be33049f7a09c60c9",
+      "computedHash": "1bb58c2292f2ae4e5a3f0551296fd08f1c032aa6c5089a8a5167c7b51ceb414c",
+      "installMode": "copy",
+      "skillPath": "skills/threejs-qa-release/SKILL.md",
+      "source": "https://github-api-gateway.murmur.dev/majidmanzarpour/threejs-game-skills.git",
+      "sourceType": "git",
+      "sourceUrl": "https://github-api-gateway.murmur.dev/majidmanzarpour/threejs-game-skills.git"
+    },
+    "webgpu-threejs-tsl": {
+      "commit": "af2319bd01bb7cc881267a9ef42cafdaf5e9029d",
+      "computedHash": "5c1e62206eb2f8b050c3cc7572e2f898a011c57d4aae1c7e277f98929c21a0b7",
+      "installMode": "copy",
+      "skillPath": "skills/webgpu-threejs-tsl/SKILL.md",
+      "source": "https://github-api-gateway.murmur.dev/dgreenheck/webgpu-claude-skill.git",
+      "sourceType": "git",
+      "sourceUrl": "https://github-api-gateway.murmur.dev/dgreenheck/webgpu-claude-skill.git"
+    }
+  },
+  "version": 2
+}
