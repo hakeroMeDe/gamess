@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ВАНТ</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/src/style.css">
+<body>
+<div id="aim" hidden></div>
+<div id="hud"><b id="speed">0</b> км/ч<span><b id="height">0</b> м</span></div>
+<main id="menu">
+  <h1>ВАНТ</h1>
+  <p>Ночной город, мост и один трос.</p>
+  <button id="play" disabled>Загрузка…</button>
+  <p id="error" hidden></p>
+  <p id="touch" hidden>Для полёта нужны мышь с клавиатурой или геймпад.</p>
+  <dl>
+    <dt>Мышь</dt><dd>обзор</dd>
+    <dt>Левая кнопка</dt><dd>держать трос</dd>
+    <dt>Правая кнопка, E</dt><dd>подтянуться</dd>
+    <dt>WASD</dt><dd>направление, бег по стене</dd>
+    <dt>Пробел</dt><dd>прыжок, толчок от стены</dd>
+    <dt>Shift</dt><dd>пикирование</dd>
+    <dt>R</dt><dd>вернуться на мост</dd>
+  </dl>
+  <label>Чувствительность мыши <input id="sens" type="range" min="0.3" max="2.5" step="0.1" value="1"></label>
+</main>
+<output id="bench" hidden></output>
+<script type="module" src="/src/main.js"></script>
+</body>
+</html>
